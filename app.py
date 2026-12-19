@@ -88,6 +88,8 @@ CLAN_HISTORY_FILE = os.path.join(CURRENT_DIR, "clan_history.json")
 USERS_FILE = os.path.join(CURRENT_DIR, "users.json")
 COUPONS_FILE = os.path.join(CURRENT_DIR, "coupons.json")
 NOTICES_FILE = os.path.join(CURRENT_DIR, "notices.json")
+SHOP_FILE = os.path.join(CURRENT_DIR, "shop.json")
+DEPOSITS_FILE = os.path.join(CURRENT_DIR, "deposits.json")
 TEAMS_DIR = os.path.join(CURRENT_DIR, "teams")
 TEMPLATES_DIR = os.path.join(CURRENT_DIR, "templates")
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
@@ -2782,9 +2784,10 @@ async def api_start_guild(request):
         return aiohttp.web.json_response({"ok": False, "error": "Another squad launch is already in progress. Wait a moment and retry."})
     users = load_users()
     u = users.get(s["username"])
-    if not u or u.get("credits", 0) < count:
-        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need {count}, Have {u.get('credits', 0)})"})
-    u["credits"] -= count
+    cost = _load_shop()["prices"].get(str(count), count)
+    if not u or u.get("credits", 0) < cost:
+        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need {cost}, Have {(u or {}).get('credits', 0)})"})
+    u["credits"] -= cost
     u.setdefault("guilds", []).append({
         "guild_id": guild_id,
         "clan_id": guild_id,
@@ -3847,6 +3850,206 @@ async def api_admin_history(request):
 
 
 # ==================== WEB APPLICATION INITIALIZATION ====================
+# ==================== SHOP / DEPOSITS / TELEGRAM / KEY LOGIN ====================
+import tg_bot
+
+
+def _json_file(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _save_json_file(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def _load_shop() -> dict:
+    d = _json_file(SHOP_FILE, {})
+    prices = {"1": 1, "2": 2, "3": 3, "4": 4}
+    for k, v in (d.get("prices") or {}).items():
+        if k in prices:
+            try:
+                prices[k] = max(0, int(v))
+            except Exception:
+                pass
+    return {"bkash": str(d.get("bkash", "")), "nagad": str(d.get("nagad", "")), "prices": prices}
+
+
+def _is_admin_req(request) -> bool:
+    s = _current_user(request)
+    return bool(s and s.get("is_admin"))
+
+
+def _unauth():
+    return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+
+
+async def api_shop(request):
+    return aiohttp.web.json_response({"ok": True, **_load_shop()})
+
+
+async def api_admin_shop(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    if request.method == "POST":
+        body = await request.json()
+        shop = _load_shop()
+        shop["bkash"] = str(body.get("bkash", shop["bkash"])).strip()
+        shop["nagad"] = str(body.get("nagad", shop["nagad"])).strip()
+        for k, v in (body.get("prices") or {}).items():
+            if k in shop["prices"]:
+                shop["prices"][k] = max(0, int(v or 0))
+        _save_json_file(SHOP_FILE, shop)
+    return aiohttp.web.json_response({"ok": True, **_load_shop()})
+
+
+async def api_user_deposit(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    body = await request.json()
+    method = str(body.get("method", "")).lower()
+    trx = str(body.get("trx_id", "")).strip()[:64]
+    try:
+        amount = int(body.get("amount", 0))
+    except Exception:
+        amount = 0
+    if method not in ("bkash", "nagad"):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid method"})
+    if amount <= 0 or not trx:
+        return aiohttp.web.json_response({"ok": False, "error": "Enter amount and TrxID"})
+    deps = _json_file(DEPOSITS_FILE, [])
+    if any(d.get("trx_id", "").lower() == trx.lower() for d in deps):
+        return aiohttp.web.json_response({"ok": False, "error": "This TrxID was already submitted"})
+    deps.append({"id": uuid.uuid4().hex[:12], "username": s["username"], "method": method, "amount": amount,
+                 "trx_id": trx, "status": "pending", "created": time.time()})
+    _save_json_file(DEPOSITS_FILE, deps)
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_user_deposits(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    mine = [d for d in _json_file(DEPOSITS_FILE, []) if d.get("username") == s["username"]]
+    mine.sort(key=lambda d: d.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "deposits": mine})
+
+
+async def api_admin_deposits(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    deps = _json_file(DEPOSITS_FILE, [])
+    deps.sort(key=lambda d: (d.get("status") != "pending", -d.get("created", 0)))
+    return aiohttp.web.json_response({"ok": True, "deposits": deps})
+
+
+async def api_admin_deposit_action(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    body = await request.json()
+    did, action = str(body.get("id", "")), body.get("action")
+    deps = _json_file(DEPOSITS_FILE, [])
+    dep = next((d for d in deps if d.get("id") == did), None)
+    if not dep:
+        return aiohttp.web.json_response({"ok": False, "error": "Deposit not found"})
+    if dep.get("status") != "pending":
+        return aiohttp.web.json_response({"ok": False, "error": "Already " + str(dep.get("status"))})
+    if action == "approve":
+        users = load_users()
+        if dep["username"] not in users:
+            return aiohttp.web.json_response({"ok": False, "error": "User no longer exists"})
+        users[dep["username"]]["credits"] = users[dep["username"]].get("credits", 0) + int(dep["amount"])
+        save_users(users)
+        dep["status"] = "approved"
+    elif action == "reject":
+        dep["status"] = "rejected"
+    else:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid action"})
+    dep["resolved"] = time.time()
+    _save_json_file(DEPOSITS_FILE, deps)
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_admin_tg_settings(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    if request.method == "POST":
+        body = await request.json()
+        cur = tg_bot.load_settings()
+        chans = []
+        for c in body.get("channels", cur["channels"]):
+            n = tg_bot.norm_channel(c)
+            if n and all(n["chat"] != x["chat"] for x in chans):
+                chans.append(n)
+        cur["channels"] = chans
+        for k, v in (body.get("prices") or {}).items():
+            if k in tg_bot.DURATIONS:
+                cur["prices"][k] = max(0, int(v or 0))
+        if "refer_points" in body:
+            cur["refer_points"] = max(0, int(body["refer_points"] or 0))
+        if str(body.get("site_url", "")).strip():
+            cur["site_url"] = str(body["site_url"]).strip()
+        tg_bot.save_settings(cur)
+    return aiohttp.web.json_response({"ok": True, **tg_bot.load_settings()})
+
+
+async def api_admin_tg_bot(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    if request.method == "POST":
+        body = await request.json()
+        action = body.get("action")
+        if action == "stop":
+            tg_bot.stop_bot()
+        elif action == "start":
+            tok = str(body.get("bot_token", "")).strip()
+            if tok:
+                ok, res = await tg_bot.set_token(tok)
+                if not ok:
+                    return aiohttp.web.json_response({"ok": False, "error": res})
+            elif tg_bot.get_token():
+                tg_bot.restart_bot()
+            else:
+                return aiohttp.web.json_response({"ok": False, "error": "Paste a bot token first"})
+            for _ in range(20):
+                if tg_bot.bot_status()["running"]:
+                    break
+                await asyncio.sleep(0.5)
+            st = tg_bot.bot_status()
+            if not st["running"]:
+                return aiohttp.web.json_response({"ok": False, "error": "Bot did not start; check the token"})
+            return aiohttp.web.json_response({"ok": True, "username": st["username"]})
+    return aiohttp.web.json_response({"ok": True, **tg_bot.bot_status()})
+
+
+async def api_key_login(request):
+    body = await request.json()
+    code = str(body.get("key", "")).strip().upper()
+    if not code:
+        return aiohttp.web.json_response({"ok": False, "error": "Enter your key"})
+    username = "key_" + code.lower()
+    ok, err, exp = tg_bot.verify_or_activate(code, username)
+    if not ok:
+        return aiohttp.web.json_response({"ok": False, "error": err})
+    users = load_users()
+    if username not in users:
+        users[username] = {"password": "!", "is_admin": False, "credits": tg_bot.STARTING_BALANCE,
+                           "guilds": [], "created": time.time()}
+        save_users(users)
+    tok = _make_session_token()
+    _sessions[tok] = {"username": username, "is_admin": False}
+    resp = aiohttp.web.json_response({"ok": True, "expires_at": exp})
+    resp.set_cookie("session", tok, max_age=86400, httponly=True)
+    return resp
+
+
 def create_web_app() -> aiohttp.web.Application:
     app = aiohttp.web.Application()
 
@@ -3913,6 +4116,18 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/settings", api_admin_settings)
     app.router.add_post("/api/admin/bulk", api_admin_bulk_action)
     app.router.add_get("/api/admin/logs", api_admin_logs)
+    app.router.add_get("/api/shop", api_shop)
+    app.router.add_get("/api/admin/shop", api_admin_shop)
+    app.router.add_post("/api/admin/shop", api_admin_shop)
+    app.router.add_post("/api/user/deposit", api_user_deposit)
+    app.router.add_get("/api/user/deposits", api_user_deposits)
+    app.router.add_get("/api/admin/deposits", api_admin_deposits)
+    app.router.add_post("/api/admin/deposit/action", api_admin_deposit_action)
+    app.router.add_get("/api/admin/tg_settings", api_admin_tg_settings)
+    app.router.add_post("/api/admin/tg_settings", api_admin_tg_settings)
+    app.router.add_get("/api/admin/tg_bot", api_admin_tg_bot)
+    app.router.add_post("/api/admin/tg_bot", api_admin_tg_bot)
+    app.router.add_post("/api/auth/key_login", api_key_login)
 
     return app
 
@@ -3929,6 +4144,8 @@ async def main():
     site = aiohttp.web.TCPSite(runner, WEB_HOST, WEB_PORT)
     await site.start()
 
+    if tg_bot.get_token():
+        tg_bot.restart_bot()
     print_success(f"JXE BR Rank Glory Web Server Online -> http://localhost:{WEB_PORT}")
     print_info(f"User Portal      : http://localhost:{WEB_PORT}/")
     print_info(f"Guild Dashboard  : http://localhost:{WEB_PORT}/dashboard")
