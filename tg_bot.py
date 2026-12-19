@@ -1,0 +1,420 @@
+"""KAJOL GLORY: access keys and the Telegram key-shop bot.
+
+Storage is plain JSON next to app.py (same as users.json). Keys are created by
+the Telegram bot (bought with referral points) and activated on the website.
+The bot token is read from TELEGRAM_BOT_TOKEN and is never stored in the repo.
+"""
+import asyncio
+import json
+import os
+import random
+import re
+import string
+import time
+from typing import Optional
+
+import httpx
+
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+KEYS_FILE = os.path.join(CURRENT_DIR, "keys.json")
+TG_USERS_FILE = os.path.join(CURRENT_DIR, "tg_users.json")
+TG_SETTINGS_FILE = os.path.join(CURRENT_DIR, "tg_settings.json")
+
+STARTING_BALANCE = 4  # points a brand-new key account starts with
+DURATIONS = {"30M": 1800}
+BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "KAJOL_GUILD_GLORY_BOT").lstrip("@")
+DEFAULT_SITE_URL = os.environ.get("SITE_URL", "https://kajol-glory.up.railway.app")
+
+
+def _load(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _save(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+# ---------------- settings ----------------
+def norm_channel(c):
+    """A force-join channel: {chat: @username or -100 id, link: optional join link, title: label}."""
+    if isinstance(c, dict):
+        chat = str(c.get("chat") or "").strip()
+        link = str(c.get("link") or "").strip()
+        title = str(c.get("title") or "").strip()
+    else:
+        chat, link, title = str(c).strip(), "", ""
+    if not chat:
+        return None
+    if chat.startswith("https://t.me/") and not chat.startswith("https://t.me/+"):
+        chat = "@" + chat.split("/")[-1]
+    return {"chat": chat, "link": link, "title": title}
+
+
+def load_settings() -> dict:
+    s = {"channels": [], "prices": {"30M": 5},
+         "refer_points": 1, "site_url": DEFAULT_SITE_URL}
+    d = _load(TG_SETTINGS_FILE, {})
+    if isinstance(d.get("channels"), list):
+        seen = set()
+        for c in d["channels"]:
+            n = norm_channel(c)
+            if n and n["chat"] not in seen:
+                seen.add(n["chat"])
+                s["channels"].append(n)
+    for k in DURATIONS:
+        try:
+            if k in (d.get("prices") or {}):
+                s["prices"][k] = max(0, int(d["prices"][k]))
+        except Exception:
+            pass
+    try:
+        s["refer_points"] = max(0, int(d.get("refer_points", s["refer_points"])))
+    except Exception:
+        pass
+    if str(d.get("site_url") or "").strip():
+        s["site_url"] = str(d["site_url"]).strip()
+    return s
+
+
+def save_settings(s: dict):
+    raw = _load(TG_SETTINGS_FILE, {})
+    out = dict(s)
+    if raw.get("bot_token"):
+        out["bot_token"] = raw["bot_token"]  # never drop the saved token
+    _save(TG_SETTINGS_FILE, out)
+
+
+def get_token() -> str:
+    """Token set in the admin panel wins; TELEGRAM_BOT_TOKEN is the fallback."""
+    t = str(_load(TG_SETTINGS_FILE, {}).get("bot_token") or "").strip()
+    return t or os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def token_source() -> str:
+    if str(_load(TG_SETTINGS_FILE, {}).get("bot_token") or "").strip():
+        return "admin"
+    return "env" if os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() else ""
+
+
+async def check_token(token: str):
+    """Returns the bot username if Telegram accepts the token, else None."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get(f"https://api.telegram.org/bot{token}/getMe")
+        d = r.json()
+        return (d.get("result") or {}).get("username") if d.get("ok") else None
+    except Exception:
+        return None
+
+
+async def set_token(token: str):
+    """Validates, saves and restarts the bot. Returns (ok, error_or_username)."""
+    token = token.strip()
+    if not token:
+        raw = _load(TG_SETTINGS_FILE, {})
+        raw.pop("bot_token", None)
+        _save(TG_SETTINGS_FILE, raw)
+        restart_bot()
+        return True, ""
+    name = await check_token(token)
+    if not name:
+        return False, "Telegram rejected this token"
+    raw = _load(TG_SETTINGS_FILE, {})
+    raw["bot_token"] = token
+    _save(TG_SETTINGS_FILE, raw)
+    restart_bot()
+    return True, name
+
+
+_bot_task = None
+_bot_name = None
+
+
+def bot_status() -> dict:
+    running = bool(_bot_task and not _bot_task.done() and _bot_name)
+    return {"running": running, "username": _bot_name if running else None,
+            "token_source": token_source()}
+
+
+def stop_bot():
+    global _bot_task, _bot_name
+    if _bot_task and not _bot_task.done():
+        _bot_task.cancel()
+    _bot_task = None
+    _bot_name = None
+
+
+def restart_bot():
+    global _bot_task
+    if _bot_task and not _bot_task.done():
+        _bot_task.cancel()
+    _bot_task = asyncio.create_task(run_bot())
+
+
+# ---------------- keys ----------------
+def load_keys() -> dict:
+    return _load(KEYS_FILE, {})
+
+
+def save_keys(keys: dict):
+    _save(KEYS_FILE, keys)
+
+
+def generate_key(owner_tg: int, label: str) -> str:
+    keys = load_keys()
+    alphabet = string.ascii_uppercase + string.digits
+    while True:
+        code = "KAJOL-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(4))
+        if code not in keys:
+            break
+    keys[code] = {"duration": DURATIONS[label], "label": label, "owner_tg": owner_tg,
+                  "created": time.time(), "activated_by": None, "activated_at": None, "expires_at": None}
+    save_keys(keys)
+    return code
+
+
+def key_is_expired(rec: dict, now: Optional[float] = None) -> bool:
+    return bool(rec.get("expires_at")) and (now or time.time()) >= rec["expires_at"]
+
+
+def verify_or_activate(code: str, username: str):
+    """Returns (ok, error, expires_at). First use starts the countdown."""
+    code = str(code or "").strip().upper()
+    keys = load_keys()
+    rec = keys.get(code)
+    if not rec:
+        return False, "Invalid key", None
+    if rec.get("activated_by") and rec["activated_by"] != username:
+        return False, "This key is already used by another account", None
+    if key_is_expired(rec):
+        return False, "This key has expired", None
+    if not rec.get("activated_by"):
+        rec["activated_by"] = username
+        rec["activated_at"] = time.time()
+        rec["expires_at"] = rec["activated_at"] + rec["duration"]
+        save_keys(keys)
+    return True, "", rec["expires_at"]
+
+
+def sweep_expired(on_expire) -> None:
+    """Calls on_expire(username, code) once for each newly expired activated key."""
+    keys = load_keys()
+    changed = False
+    for code, rec in keys.items():
+        if rec.get("activated_by") and key_is_expired(rec) and not rec.get("expired_handled"):
+            rec["expired_handled"] = True
+            changed = True
+            try:
+                on_expire(rec["activated_by"], code)
+            except Exception:
+                pass
+    if changed:
+        save_keys(keys)
+
+
+# ---------------- telegram bot ----------------
+class TgApi:
+    def __init__(self, token: str):
+        self.base = f"https://api.telegram.org/bot{token}/"
+        self.http = httpx.AsyncClient(timeout=40)
+
+    async def call(self, method: str, **params):
+        try:
+            r = await self.http.post(self.base + method, json=params)
+            return r.json()
+        except Exception:
+            return {"ok": False}
+
+    async def send(self, chat_id, text, markup=None):
+        p = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
+        if markup:
+            p["reply_markup"] = markup
+        return await self.call("sendMessage", **p)
+
+
+BTN_POINT, BTN_KEY, BTN_NEW, BTN_REFER = "💎 My Point", "🔑 My Key", "🆕 New Key", "🤝 Refer"
+MENU = {"keyboard": [[{"text": BTN_POINT, "style": "primary"}, {"text": BTN_KEY, "style": "success"}],
+                     [{"text": BTN_NEW, "style": "danger"}, {"text": BTN_REFER, "style": "primary"}]],
+        "resize_keyboard": True}
+
+
+def _tg_user(users: dict, uid: int) -> dict:
+    return users.setdefault(str(uid), {"points": 0, "refs": 0, "verified": False,
+                                       "referred_by": None, "last_key": None, "rewarded": False})
+
+
+async def _not_joined(api: TgApi, uid: int, channels: list) -> list:
+    missing = []
+    for ch in channels:
+        res = await api.call("getChatMember", chat_id=ch["chat"], user_id=uid)
+        st = (res.get("result") or {}).get("status") if res.get("ok") else None
+        member = st in ("member", "administrator", "creator") or (
+            st == "restricted" and (res.get("result") or {}).get("is_member"))
+        if not member:
+            missing.append(ch)
+    return missing
+
+
+def _join_markup(channels: list) -> dict:
+    rows = []
+    for i, ch in enumerate(channels, 1):
+        name = ch["chat"].lstrip("@")
+        url = ch["link"] or (f"https://t.me/{name}" if not name.lstrip("-").isdigit() else "")
+        if not url:
+            continue
+        label = ch["title"] or (ch["chat"] if ch["chat"].startswith("@") else f"Channel {i}")
+        rows.append([{"text": f"📢 Join {label}", "url": url, "style": "primary"}])
+    rows.append([{"text": "✅ Verify", "callback_data": "verify", "style": "success"}])
+    return {"inline_keyboard": rows}
+
+
+async def _gate(api: TgApi, uid: int, chat_id) -> bool:
+    channels = load_settings()["channels"]
+    missing = await _not_joined(api, uid, channels) if channels else []
+    if missing:
+        await api.send(chat_id, "📢 আগে নিচের সব চ্যানেলে জয়েন করুন, তারপর ✅ Verify চাপুন।", _join_markup(missing))
+        return False
+    return True
+
+
+async def _after_verified(api: TgApi, uid: int, chat_id):
+    users = _load(TG_USERS_FILE, {})
+    u = _tg_user(users, uid)
+    u["verified"] = True
+    ref = u.get("referred_by")
+    notify = None
+    if ref and not u.get("rewarded") and str(ref) != str(uid):
+        pts = load_settings()["refer_points"]
+        r = _tg_user(users, int(ref))
+        r["points"] += pts
+        r["refs"] += 1
+        u["rewarded"] = True
+        notify = (int(ref), f"🎁 নতুন রেফার! আপনি {pts} পয়েন্ট পেয়েছেন।\n💎 মোট পয়েন্ট: {r['points']}")
+    _save(TG_USERS_FILE, users)
+    if notify:
+        await api.send(*notify)
+    await api.send(chat_id, "🎉 ভেরিফাই সফল! মেইন মেনুতে স্বাগতম 👇", MENU)
+
+
+async def _handle_message(api: TgApi, m: dict):
+    uid = m["from"]["id"]
+    chat_id = m["chat"]["id"]
+    text = (m.get("text") or "").strip()
+    users = _load(TG_USERS_FILE, {})
+    new = str(uid) not in users
+    u = _tg_user(users, uid)
+    if text.startswith("/start"):
+        parts = text.split(maxsplit=1)
+        if new and len(parts) == 2 and parts[1].startswith("ref"):
+            rid = parts[1][3:]
+            if rid.isdigit() and int(rid) != uid:
+                u["referred_by"] = int(rid)
+        _save(TG_USERS_FILE, users)
+        if await _gate(api, uid, chat_id):
+            await _after_verified(api, uid, chat_id)
+        return
+    _save(TG_USERS_FILE, users)
+    if not u.get("verified"):
+        await api.send(chat_id, "👉 শুরু করতে /start দিন।")
+        return
+    label = re.sub(r"^[^A-Za-z/]+", "", text)  # ignore the leading emoji
+    if label == "My Point":
+        await api.send(chat_id, f"💎 আপনার মোট পয়েন্ট: {u['points']}\n👥 রেফার করেছেন: {u['refs']} জন", MENU)
+    elif label == "My Key":
+        k = u.get("last_key")
+        await api.send(chat_id, f"🔑 আপনার শেষ Key:\n{k}" if k else "😕 আপনি এখনো কোনো Key তৈরি করেননি।", MENU)
+    elif label == "New Key":
+        icons = {"30M": "⚡"}
+        styles = {"30M": "primary"}
+        rows = [[{"text": f"{icons[k]} {k} Key", "callback_data": f"k:{k}", "style": styles[k]} for k in DURATIONS]]
+        await api.send(chat_id, "🛒 কোন Key কিনতে চান?", {"inline_keyboard": rows})
+    elif label == "Refer":
+        link = f"https://t.me/{BOT_USERNAME}?start=ref{uid}"
+        pts = load_settings()["refer_points"]
+        await api.send(chat_id, f"🤝 আপনার রেফার লিংক:\n{link}\n\n🎁 প্রতি রেফারে {pts} পয়েন্ট\n👥 রেফার করেছেন: {u['refs']} জন", MENU)
+
+
+async def _handle_callback(api: TgApi, cb: dict):
+    uid = cb["from"]["id"]
+    chat_id = cb["message"]["chat"]["id"]
+    data = cb.get("data", "")
+    await api.call("answerCallbackQuery", callback_query_id=cb["id"])
+    if data == "verify":
+        if await _gate(api, uid, chat_id):
+            await _after_verified(api, uid, chat_id)
+        return
+    users = _load(TG_USERS_FILE, {})
+    u = _tg_user(users, uid)
+    if not u.get("verified"):
+        await api.send(chat_id, "👉 শুরু করতে /start দিন।")
+        return
+    settings = load_settings()
+    if data.startswith("k:") and data[2:] in DURATIONS:
+        label = data[2:]
+        await api.send(chat_id, f"🏷️ এই {label} Key এর দাম {settings['prices'][label]} point 💎",
+                       {"inline_keyboard": [[{"text": "🛍️ Buy Now", "callback_data": f"b:{label}", "style": "success"}]]})
+    elif data.startswith("b:") and data[2:] in DURATIONS:
+        label = data[2:]
+        if not await _gate(api, uid, chat_id):
+            return
+        price = settings["prices"][label]
+        users = _load(TG_USERS_FILE, {})
+        u = _tg_user(users, uid)
+        if u["points"] < price:
+            await api.send(chat_id, f"❌ পর্যাপ্ত পয়েন্ট নেই। দরকার {price}, আছে {u['points']}।\n🤝 Refer করে পয়েন্ট জমান।")
+            return
+        u["points"] -= price
+        code = generate_key(uid, label)
+        u["last_key"] = code
+        _save(TG_USERS_FILE, users)
+        await api.send(chat_id, f"🎉 আপনার {label} Key তৈরি হয়েছে!\n\n🔑 {code}\n\n"
+                       "🌐 নিচের বাটনে সাইটে গিয়ে এই Key দিয়ে লগইন করুন।\n"
+                       "⏱️ প্রথমবার ব্যবহার করলে টাইমার শুরু হবে।\n"
+                       f"💎 বাকি পয়েন্ট: {u['points']}",
+                       {"inline_keyboard": [[{"text": "🌐 Open Site", "url": settings["site_url"], "style": "primary"}]]})
+
+
+async def run_bot():
+    token = get_token()
+    if not token:
+        print("[TG] no bot token (set it in the admin panel or TELEGRAM_BOT_TOKEN); Telegram bot disabled")
+        return
+    global _bot_name
+    _bot_name = None
+    api = TgApi(token)
+    me = await api.call("getMe")
+    if me.get("ok"):
+        _bot_name = (me.get("result") or {}).get("username")
+        print(f"[TG] bot online: {_bot_name}")
+    else:
+        print("[TG] getMe failed (check token)")
+        return
+    await api.call("deleteWebhook")
+    offset = 0
+    while True:
+        try:
+            res = await api.call("getUpdates", offset=offset, timeout=25, allowed_updates=["message", "callback_query"])
+            if not res.get("ok"):
+                await asyncio.sleep(5)
+                continue
+            for upd in res.get("result", []):
+                offset = upd["update_id"] + 1
+                try:
+                    if "message" in upd and upd["message"].get("chat", {}).get("type") == "private":
+                        await _handle_message(api, upd["message"])
+                    elif "callback_query" in upd:
+                        await _handle_callback(api, upd["callback_query"])
+                except Exception as e:
+                    print(f"[TG] update error: {e}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            print(f"[TG] loop error: {e}")
+            await asyncio.sleep(5)

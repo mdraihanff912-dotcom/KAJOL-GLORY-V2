@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0616">
+<meta name="description" content="KAJOL GLORY access portal">
+<title>KAJOL GLORY — Key login</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+<style>
+:root{--c1:#ff4d8d;--c2:#ff8a3d;--c3:#ffd23f;--c4:#3ddc97;--c5:#27d3f5;--c6:#5b8cff;--c7:#a855f7;--rainbow:linear-gradient(90deg,var(--c1),var(--c2),var(--c3),var(--c4),var(--c5),var(--c6),var(--c7));--text:#f7f2ff;--dim:#bdb2df;--muted:#8a7db3}
+*{box-sizing:border-box;margin:0;padding:0;font-family:'Plus Jakarta Sans',system-ui,sans-serif}
+html,body{min-height:100%;color:var(--text)}
+body{min-height:100vh;display:grid;place-items:center;padding:20px;overflow-x:hidden;background:
+ radial-gradient(ellipse 60% 45% at 8% 0%,rgba(255,77,141,.28),transparent 60%),
+ radial-gradient(ellipse 55% 45% at 95% 10%,rgba(91,140,255,.28),transparent 60%),
+ radial-gradient(ellipse 55% 50% at 80% 100%,rgba(168,85,247,.3),transparent 60%),
+ radial-gradient(ellipse 45% 45% at 0% 95%,rgba(39,211,245,.2),transparent 60%),#0a0616}
+.orb{position:fixed;border-radius:50%;filter:blur(60px);opacity:.5;pointer-events:none;animation:float 12s ease-in-out infinite}
+.o1{width:220px;height:220px;background:var(--c1);top:8%;left:-60px}.o2{width:260px;height:260px;background:var(--c6);bottom:6%;right:-80px;animation-delay:-4s}.o3{width:160px;height:160px;background:var(--c3);top:60%;left:12%;opacity:.25;animation-delay:-8s}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-30px)}}
+.card{position:relative;width:min(100%,430px);padding:34px 30px 26px;border-radius:30px;border:1px solid transparent;
+ background:linear-gradient(rgba(21,14,40,.88),rgba(21,14,40,.88)) padding-box,linear-gradient(135deg,var(--c1),var(--c7) 45%,var(--c5)) border-box;
+ backdrop-filter:blur(20px);box-shadow:0 30px 90px rgba(5,2,15,.7),0 0 80px rgba(168,85,247,.18);animation:enter .5s cubic-bezier(.2,.8,.2,1)}
+@keyframes enter{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
+.card::before{content:"";position:absolute;left:30px;right:30px;top:0;height:3px;border-radius:0 0 6px 6px;background:var(--rainbow);background-size:200% 100%;animation:flow 6s linear infinite}
+@keyframes flow{to{background-position:200% 0}}
+.logo-row{display:flex;align-items:center;gap:14px;margin-bottom:26px}
+.logo-box{width:58px;height:58px;flex:0 0 58px;padding:3px;border-radius:19px;background:conic-gradient(var(--c1),var(--c2),var(--c3),var(--c4),var(--c5),var(--c6),var(--c7),var(--c1));box-shadow:0 0 30px rgba(168,85,247,.5);display:grid;place-items:center;overflow:hidden}
+.logo-box img{width:100%;height:100%;object-fit:cover;border-radius:16px;background:#150e28}.logo-box i{color:#fff;font-size:22px}
+.brand-name{font-size:22px;font-weight:800;letter-spacing:1px;background:var(--rainbow);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:flow 8s linear infinite}
+.brand-sub{margin-top:5px;color:var(--dim);font-size:11px;font-weight:600;letter-spacing:1.6px;text-transform:uppercase}
+.dots{display:flex;gap:6px;margin:0 0 22px}.dots i{flex:1;height:5px;border-radius:5px}
+.dots i:nth-child(1){background:var(--c1)}.dots i:nth-child(2){background:var(--c2)}.dots i:nth-child(3){background:var(--c3)}.dots i:nth-child(4){background:var(--c4)}.dots i:nth-child(5){background:var(--c5)}.dots i:nth-child(6){background:var(--c6)}.dots i:nth-child(7){background:var(--c7)}
+.field{position:relative;margin:0 0 14px}.field i{position:absolute;left:18px;top:50%;transform:translateY(-50%);color:var(--c5);font-size:16px}
+.field input{width:100%;height:56px;padding:0 18px 0 48px;border:1px solid rgba(255,255,255,.16);border-radius:18px;background:rgba(255,255,255,.06);color:#fff;font-size:16px;font-weight:700;letter-spacing:2px;text-transform:uppercase;outline:none;transition:.2s}
+.field input::placeholder{color:#7d70a8;letter-spacing:2px}
+.field input:focus{border-color:var(--c5);box-shadow:0 0 0 4px rgba(39,211,245,.18);background:rgba(255,255,255,.09)}
+.err{min-height:20px;margin:2px 0 10px;text-align:center;color:#ff9aa9;font-size:13px;font-weight:700}
+.btn{position:relative;overflow:hidden;width:100%;min-height:56px;border:0;border-radius:999px;color:#fff;font-size:14px;font-weight:800;letter-spacing:1.4px;cursor:pointer;text-shadow:0 1px 2px rgba(0,0,0,.35);
+ background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,0) 52%),linear-gradient(115deg,var(--c1),var(--c7) 55%,var(--c6));
+ box-shadow:0 12px 30px rgba(168,85,247,.45),inset 0 1px 0 rgba(255,255,255,.5),inset 0 -4px 0 rgba(0,0,0,.2);transition:transform .18s,filter .18s}
+.btn::after{content:"";position:absolute;top:0;left:-70%;width:50%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);transition:left .6s}
+.btn:hover::after{left:130%}.btn:hover{transform:translateY(-2px);filter:brightness(1.08)}.btn:active{transform:translateY(1px);box-shadow:0 4px 12px rgba(0,0,0,.4),inset 0 2px 0 rgba(0,0,0,.2)}.btn:disabled{opacity:.7;cursor:wait}
+.tg{display:flex;align-items:center;justify-content:center;gap:9px;margin-top:14px;min-height:50px;border-radius:999px;text-decoration:none;color:#fff;font-size:13px;font-weight:800;
+ background:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,0) 52%),linear-gradient(115deg,var(--c5),var(--c6));box-shadow:0 10px 26px rgba(39,211,245,.32),inset 0 1px 0 rgba(255,255,255,.45),inset 0 -3px 0 rgba(0,0,0,.18);transition:.18s}
+.tg:hover{transform:translateY(-2px);filter:brightness(1.08)}
+.tg-sub{margin-top:10px;text-align:center;color:var(--muted);font-size:12px}
+.foot{margin-top:22px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08);text-align:center;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:2px;text-transform:uppercase}
+@media(max-width:480px){body{padding:14px}.card{padding:28px 22px 22px;border-radius:26px}.brand-name{font-size:20px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
+<main class="card">
+  <div class="logo-row">
+    <div class="logo-box"><img src="/assets/guild-emblem.png" alt="" onerror="this.remove();this.parentElement.innerHTML='<i class=&quot;fa-solid fa-crown&quot; aria-hidden=&quot;true&quot;></i>'"></div>
+    <div><div class="brand-name">KAJOL GLORY</div><div class="brand-sub">Enter your access key</div></div>
+  </div>
+  <div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <form id="key-form" onsubmit="submitKey(event)">
+    <div class="field"><i class="fa-solid fa-key" aria-hidden="true"></i><input id="key" type="text" placeholder="KAJOL-XXXX" autocomplete="off" autocapitalize="characters" required autofocus></div>
+    <div id="key-err" class="err" role="alert" aria-live="polite"></div>
+    <button class="btn" type="submit" id="key-btn"><i class="fa-solid fa-right-to-bracket"></i>&nbsp; Login with key</button>
+    <a class="tg" href="https://t.me/KAJOL_GUILD_GLORY_BOT" target="_blank" rel="noopener"><i class="fa-brands fa-telegram"></i> Get a key on Telegram</a>
+    <div class="tg-sub">@KAJOL_GUILD_GLORY_BOT</div>
+  </form>
+  <div class="foot">KAJOL GLORY · Access Portal</div>
+</main>
+<script>
+async function submitKey(event){
+  event.preventDefault();
+  const err=document.getElementById("key-err"), btn=document.getElementById("key-btn");
+  err.textContent=""; btn.disabled=true;
+  try{
+    const r=await fetch("/api/auth/key_login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({key:document.getElementById("key").value})});
+    const d=await r.json();
+    if(!d.ok){err.textContent=d.error||"Invalid key";return;}
+    location.replace("/dashboard");
+  }catch(_){err.textContent="Network error. Please try again.";}
+  finally{btn.disabled=false;}
+}
+// No automatic sign-in: opening the site always asks for a key.
+</script>
+</body>
+</html>
