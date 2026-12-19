@@ -316,7 +316,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 
     <div class="admin-intro"><div><div class="intro-kicker">JXE GLORY · ADMINISTRATION</div><div class="intro-title">Welcome to your control room</div><div class="intro-copy">Manage users, credits, notices, and launches from one place.</div></div><div class="admin-tools"><input id="admin-search" class="admin-search" type="search" placeholder="Search users, coupons, history…" aria-label="Search admin records"><button class="btn btn-gold" id="refresh-admin" type="button" onclick="manualRefreshAdmin()"><i class="fa-solid fa-rotate"></i> Refresh data</button></div></div>
 
-    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#shop"><i class="fa-solid fa-wallet"></i>Prices</a><a href="#deposits"><i class="fa-solid fa-money-bill-transfer"></i>Deposits</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
+    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#shop"><i class="fa-solid fa-wallet"></i>Prices</a><a href="#keys"><i class="fa-solid fa-key"></i>Keys</a><a href="#deposits"><i class="fa-solid fa-money-bill-transfer"></i>Deposits</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
 
     <!-- Master Quick Controls -->
     <div class="adm-bulk-bar">
@@ -404,6 +404,20 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                 </div>
                 <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="saveTg()"><i class="fa-solid fa-floppy-disk"></i> Save (channels are applied when you press Save)</button>
             </div>
+        </div>
+
+        <div class="card" id="keys">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-key"></i></div><div class="card-title">Access Keys</div></div>
+            <div class="card-body">
+                <div class="info"><i class="fa-solid fa-circle-info"></i><div>Set how many credits each key gives, then generate keys. The account gets these credits when the key is first used.</div></div>
+                <div class="eng-grid">
+                    <div class="field"><label>Credits per key</label><input id="key-credits" type="number" min="0" value="4"></div>
+                    <div class="field"><label>Quantity (1-50)</label><input id="key-count" type="number" min="1" max="50" value="1"></div>
+                </div>
+                <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="createKeys()"><i class="fa-solid fa-plus"></i> Generate Keys</button>
+                <div id="key-new" style="margin-top:10px;word-break:break-all"></div>
+            </div>
+            <div class="scroll" id="keys-box" style="max-height:340px"><div class="empty">Loading...</div></div>
         </div>
 
         <div class="card" id="deposits">
@@ -566,7 +580,7 @@ function showAdminContent(){
 }
 
 async function refreshAll(){
-    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadShop(); loadDeposits(); loadTg();
+    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadShop(); loadDeposits(); loadKeys(); loadTg();
 }
 
 async function checkSession(){
@@ -1039,6 +1053,29 @@ async function saveTg(){
     const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:tgChannels, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
     const d = await r.json();
     toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
+}
+async function loadKeys(){
+    try{
+        const d = await (await fetch("/api/admin/keys")).json();
+        const box = document.getElementById("keys-box");
+        const list = d.ok ? d.keys : [];
+        if(!list.length){ box.innerHTML = '<div class="empty">No keys yet</div>'; return; }
+        const col = {unused:"#fbbf24", active:"#4ade80", expired:"#f87171"};
+        box.innerHTML = list.map(k=>`<div class="row"><div style="flex:1;min-width:0"><div class="row-meta"><span><b>${esc(k.code)}</b></span><span>${esc(k.label)}</span><span>${k.credits} credits</span><span style="color:${col[k.status]}">${k.status}</span>${k.activated_by?`<span>${esc(k.activated_by)}</span>`:""}</div></div><div class="adm-acts"><button class="adm-sm danger" onclick="deleteKey('${esc(k.code)}')">Delete</button></div></div>`).join("");
+    }catch(e){}
+}
+async function createKeys(){
+    const body = {action:"create", credits:parseInt(document.getElementById("key-credits").value||"0",10), count:parseInt(document.getElementById("key-count").value||"1",10)};
+    const d = await (await fetch("/api/admin/keys", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)})).json();
+    toast(d.ok ? "Keys created" : (d.error||"Failed"), d.ok?"success":"error");
+    if(d.ok) document.getElementById("key-new").innerHTML = d.codes.map(c=>"<b>"+esc(c)+"</b>").join("<br>");
+    loadKeys();
+}
+async function deleteKey(code){
+    if(!confirm("Delete "+code+"?")) return;
+    const d = await (await fetch("/api/admin/keys", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"delete", code})})).json();
+    toast(d.ok ? "Deleted" : (d.error||"Failed"), d.ok?"success":"error");
+    loadKeys();
 }
 async function loadDeposits(){
     try{
