@@ -3992,6 +3992,8 @@ async def api_admin_tg_settings(request):
         for k, v in (body.get("prices") or {}).items():
             if k in tg_bot.DURATIONS:
                 cur["prices"][k] = max(0, int(v or 0))
+        if "key_credits" in body:
+            cur["key_credits"] = max(0, int(body["key_credits"] or 0))
         if "refer_points" in body:
             cur["refer_points"] = max(0, int(body["refer_points"] or 0))
         if str(body.get("site_url", "")).strip():
@@ -4029,6 +4031,43 @@ async def api_admin_tg_bot(request):
     return aiohttp.web.json_response({"ok": True, **tg_bot.bot_status()})
 
 
+async def api_admin_keys(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    if request.method == "POST":
+        body = await request.json()
+        action = body.get("action", "create")
+        keys = tg_bot.load_keys()
+        if action == "delete":
+            code = str(body.get("code", "")).strip().upper()
+            if code not in keys:
+                return aiohttp.web.json_response({"ok": False, "error": "Key not found"})
+            del keys[code]
+            tg_bot.save_keys(keys)
+            return aiohttp.web.json_response({"ok": True})
+        label = str(body.get("label", "30M"))
+        if label not in tg_bot.DURATIONS:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid duration"})
+        try:
+            count = max(1, min(50, int(body.get("count", 1))))
+            credits = max(0, int(body.get("credits", tg_bot.load_settings()["key_credits"])))
+        except Exception:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid number"})
+        codes = [tg_bot.generate_key(0, label, credits) for _ in range(count)]
+        return aiohttp.web.json_response({"ok": True, "codes": codes, "credits": credits})
+    now = time.time()
+    out = []
+    for code, r in tg_bot.load_keys().items():
+        st = "unused"
+        if r.get("activated_by"):
+            st = "expired" if tg_bot.key_is_expired(r, now) else "active"
+        out.append({"code": code, "label": r.get("label", ""), "credits": r.get("credits", tg_bot.STARTING_BALANCE),
+                    "status": st, "activated_by": r.get("activated_by"), "created": r.get("created", 0),
+                    "expires_at": r.get("expires_at")})
+    out.sort(key=lambda x: x["created"], reverse=True)
+    return aiohttp.web.json_response({"ok": True, "keys": out})
+
+
 async def api_key_login(request):
     body = await request.json()
     code = str(body.get("key", "")).strip().upper()
@@ -4038,9 +4077,11 @@ async def api_key_login(request):
     ok, err, exp = tg_bot.verify_or_activate(code, username)
     if not ok:
         return aiohttp.web.json_response({"ok": False, "error": err})
+    krec = tg_bot.load_keys().get(code, {})
     users = load_users()
     if username not in users:
-        users[username] = {"password": "!", "is_admin": False, "credits": tg_bot.STARTING_BALANCE,
+        users[username] = {"password": "!", "is_admin": False,
+                           "credits": int(krec.get("credits", tg_bot.load_settings()["key_credits"])),
                            "guilds": [], "created": time.time()}
         save_users(users)
     tok = _make_session_token()
@@ -4128,6 +4169,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/tg_bot", api_admin_tg_bot)
     app.router.add_post("/api/admin/tg_bot", api_admin_tg_bot)
     app.router.add_post("/api/auth/key_login", api_key_login)
+    app.router.add_get("/api/admin/keys", api_admin_keys)
+    app.router.add_post("/api/admin/keys", api_admin_keys)
 
     return app
 

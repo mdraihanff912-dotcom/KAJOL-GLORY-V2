@@ -58,7 +58,7 @@ def norm_channel(c):
 
 
 def load_settings() -> dict:
-    s = {"channels": [], "prices": {"30M": 5},
+    s = {"channels": [], "prices": {"30M": 5}, "key_credits": STARTING_BALANCE,
          "refer_points": 1, "site_url": DEFAULT_SITE_URL}
     d = _load(TG_SETTINGS_FILE, {})
     if isinstance(d.get("channels"), list):
@@ -74,6 +74,10 @@ def load_settings() -> dict:
                 s["prices"][k] = max(0, int(d["prices"][k]))
         except Exception:
             pass
+    try:
+        s["key_credits"] = max(0, int(d.get("key_credits", s["key_credits"])))
+    except Exception:
+        pass
     try:
         s["refer_points"] = max(0, int(d.get("refer_points", s["refer_points"])))
     except Exception:
@@ -167,15 +171,17 @@ def save_keys(keys: dict):
     _save(KEYS_FILE, keys)
 
 
-def generate_key(owner_tg: int, label: str) -> str:
+def generate_key(owner_tg: int, label: str, credits: Optional[int] = None) -> str:
     keys = load_keys()
+    if credits is None:
+        credits = load_settings().get("key_credits", STARTING_BALANCE)
     alphabet = string.ascii_uppercase + string.digits
     while True:
         code = "KAJOL-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(4))
         if code not in keys:
             break
     keys[code] = {"duration": DURATIONS[label], "label": label, "owner_tg": owner_tg,
-                  "created": time.time(), "activated_by": None, "activated_at": None, "expires_at": None}
+                  "credits": int(credits), "created": time.time(), "activated_by": None, "activated_at": None, "expires_at": None}
     save_keys(keys)
     return code
 
