@@ -304,12 +304,31 @@ async def _ad_unlock(api, uid: int, chat_id, token: str):
     u = _tg_user(users, uid)
     code = generate_key(uid, "30M")
     u["last_key"] = code
+    u["ads_unlocks"] = u.get("ads_unlocks", 0) + 1
     _save(TG_USERS_FILE, users)
     nxt = rec["ad"] % ADS_COUNT + 1
     await api.send(chat_id, f"✅ Ads {rec['ad']} Unlock সফল!\n\n🎉 আপনার নতুন Key:\n🔑 {code}\n\n"
                    "⏱️ সাইটে প্রথমবার ব্যবহার করলে টাইমার শুরু হবে।",
                    {"inline_keyboard": [[{"text": "🌐 Open Site", "url": load_settings()["site_url"], "style": "primary"}],
                                         [{"text": f"➡️ Next: Ads {nxt}", "callback_data": f"ad:{nxt}", "style": "success"}]]})
+
+
+ADMIN_IDS = {int(x) for x in re.findall(r"-?\d+", os.environ.get("TG_ADMIN_IDS", ""))}
+
+
+def stats_text() -> str:
+    users = list(_load(TG_USERS_FILE, {}).values())
+    cnt = lambda f: sum(1 for u in users if f(u))
+    return ("📊 Bot Stats\n\n"
+            f"👥 মোট ইউজার: {len(users)}\n"
+            f"✅ ভেরিফাইড: {cnt(lambda u: u.get('verified'))}\n"
+            f"🤝 রেফার দিয়ে এসেছে: {cnt(lambda u: u.get('referred_by'))}\n"
+            f"🏆 রেফার করেছে (অন্তত ১ জন): {cnt(lambda u: u.get('refs', 0) > 0)}\n"
+            f"📺 Ads To Key ব্যবহার করেছে: {cnt(lambda u: u.get('ads_unlocks', 0) > 0)} জন "
+            f"(মোট {sum(u.get('ads_unlocks', 0) for u in users)} বার)\n"
+            f"🆕 পয়েন্ট দিয়ে Key কিনেছে: {cnt(lambda u: u.get('key_buys', 0) > 0)} জন "
+            f"(মোট {sum(u.get('key_buys', 0) for u in users)} বার)\n"
+            f"🔑 Key আছে: {cnt(lambda u: u.get('last_key'))}")
 
 
 def _tg_user(users: dict, uid: int) -> dict:
@@ -377,6 +396,12 @@ async def _handle_message(api: TgApi, m: dict):
     users = _load(TG_USERS_FILE, {})
     new = str(uid) not in users
     u = _tg_user(users, uid)
+    if text.split("@")[0] == "/stats":
+        if uid in ADMIN_IDS:
+            await api.send(chat_id, stats_text())
+        else:
+            await api.send(chat_id, "⛔ এই কমান্ড শুধু অ্যাডমিনের জন্য।")
+        return
     if text.startswith("/start"):
         parts = text.split(maxsplit=1)
         if new and len(parts) == 2 and parts[1].startswith("ref"):
@@ -449,6 +474,7 @@ async def _handle_callback(api: TgApi, cb: dict):
         u["points"] -= price
         code = generate_key(uid, label)
         u["last_key"] = code
+        u["key_buys"] = u.get("key_buys", 0) + 1
         _save(TG_USERS_FILE, users)
         await api.send(chat_id, f"🎉 আপনার {label} Key তৈরি হয়েছে!\n\n🔑 {code}\n\n"
                        "🌐 নিচের বাটনে সাইটে গিয়ে এই Key দিয়ে লগইন করুন।\n"
