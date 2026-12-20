@@ -330,6 +330,11 @@ def generate_random_name(prefix: str = "") -> str:
     return NAME_BRAND + "".join(random.choices(NAME_DIGITS, k=random.choice((3, 4))))
 
 
+def generate_plain_name() -> str:
+    """Fallback nickname without special fonts: KAJOL + 3-4 normal digits."""
+    return "KAJOL" + "".join(random.choices("123456789", k=random.choice((3, 4))))
+
+
 def generate_password() -> str:
     return hashlib.sha256((str(uuid.uuid4()) + str(time.time())).encode()).hexdigest().upper()
 
@@ -617,7 +622,7 @@ class GarenaClient:
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
         tag = (prefix or "JXE").strip().rstrip("_")
-        candidates = [name, generate_random_name(), f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
+        candidates = [name, generate_plain_name(), f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
         for cand in candidates:
             fields = {
                 1: cand,
