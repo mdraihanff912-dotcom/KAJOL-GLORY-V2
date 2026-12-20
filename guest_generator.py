@@ -326,13 +326,13 @@ NAME_DIGITS = "¹²³⁴⁵⁶⁷⁸⁹"
 
 
 def generate_random_name(prefix: str = "") -> str:
-    """Nickname: 𝙆𝘼𝙅𝙊𝙇 followed by 3-4 random superscript digits."""
-    return NAME_BRAND + "".join(random.choices(NAME_DIGITS, k=random.choice((3, 4))))
+    """Nickname: 𝙆𝘼𝙅𝙊𝙇 followed by 4-6 random superscript digits."""
+    return NAME_BRAND + "".join(random.choices(NAME_DIGITS, k=random.choice((4, 5, 6))))
 
 
 def generate_plain_name() -> str:
-    """Fallback nickname without special fonts: KAJOL + 3-4 normal digits."""
-    return "KAJOL" + "".join(random.choices("123456789", k=random.choice((3, 4))))
+    """Fallback nickname without special fonts: KAJOL + 4-6 normal digits."""
+    return "KAJOL" + "".join(random.choices("123456789", k=random.choice((4, 5, 6))))
 
 
 def generate_password() -> str:
