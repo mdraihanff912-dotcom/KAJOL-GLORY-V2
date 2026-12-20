@@ -239,10 +239,77 @@ class TgApi:
         return await self.call("sendMessage", **p)
 
 
+BTN_ADS = "📺 Ads To Key"
 BTN_POINT, BTN_KEY, BTN_NEW, BTN_REFER = "💎 My Point", "🔑 My Key", "🆕 New Key", "🤝 Refer"
 MENU = {"keyboard": [[{"text": BTN_POINT, "style": "primary"}, {"text": BTN_KEY, "style": "success"}],
-                     [{"text": BTN_NEW, "style": "danger"}, {"text": BTN_REFER, "style": "primary"}]],
+                     [{"text": BTN_NEW, "style": "danger"}, {"text": BTN_REFER, "style": "primary"}],
+                     [{"text": BTN_ADS, "style": "success"}]],
         "resize_keyboard": True}
+
+
+# ---------------- ads to key (vplink.in) ----------------
+VPLINK_API_KEY = os.environ.get("VPLINK_API_KEY", "7042492869677aa9a0a5b59c5245fd693ab95eea")
+ADS_COUNT = int(os.environ.get("ADS_COUNT", "10"))
+ADS_FILE = os.path.join(CURRENT_DIR, "tg_ads.json")
+ADS_MIN_SECONDS = 10  # returning faster than this is treated as a bypass
+
+
+async def make_ad_link(dest: str) -> Optional[str]:
+    try:
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = await c.get("https://vplink.in/api",
+                            params={"api": VPLINK_API_KEY, "url": dest, "format": "json"})
+        d = r.json()
+        if d.get("status") == "success" and d.get("shortenedUrl"):
+            return d["shortenedUrl"]
+    except Exception:
+        pass
+    return None
+
+
+def _ads_markup() -> dict:
+    btns = [{"text": f"Ads {i}", "callback_data": f"ad:{i}", "style": "primary"} for i in range(1, ADS_COUNT + 1)]
+    return {"inline_keyboard": [btns[i:i + 2] for i in range(0, len(btns), 2)]}
+
+
+async def _ad_request(api, uid: int, chat_id, n: int):
+    token = "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(16))
+    dest = f"https://t.me/{BOT_USERNAME}?start=unlock_{token}"
+    link = await make_ad_link(dest)
+    if not link:
+        await api.send(chat_id, "❌ লিংক তৈরি করা যায়নি, একটু পরে আবার চেষ্টা করুন।")
+        return
+    ads = _load(ADS_FILE, {})
+    now = time.time()
+    ads = {t: v for t, v in ads.items() if now - v["created"] < 86400}
+    ads[token] = {"uid": uid, "ad": n, "created": now}
+    _save(ADS_FILE, ads)
+    await api.send(chat_id, f"📺 Ads {n}\n\n1️⃣ নিচের বাটনে ক্লিক করে অ্যাড শেষ করুন\n"
+                   "2️⃣ Unlock লিংকে গেলে আপনি অটোমেটিক বটে ফিরে আসবেন এবং নতুন Key পাবেন।",
+                   {"inline_keyboard": [[{"text": "🔓 Unlock Key", "url": link, "style": "success"}]]})
+
+
+async def _ad_unlock(api, uid: int, chat_id, token: str):
+    ads = _load(ADS_FILE, {})
+    rec = ads.get(token)
+    if not rec or rec["uid"] != uid:
+        await api.send(chat_id, "❌ এই Unlock লিংকটি বৈধ নয় বা আগেই ব্যবহার হয়েছে।", MENU)
+        return
+    if time.time() - rec["created"] < ADS_MIN_SECONDS:
+        await api.send(chat_id, "⚠️ অ্যাড সম্পূর্ণ না করে স্কিপ করা হয়েছে। আবার চেষ্টা করুন।", MENU)
+        return
+    del ads[token]
+    _save(ADS_FILE, ads)
+    users = _load(TG_USERS_FILE, {})
+    u = _tg_user(users, uid)
+    code = generate_key(uid, "30M")
+    u["last_key"] = code
+    _save(TG_USERS_FILE, users)
+    nxt = rec["ad"] % ADS_COUNT + 1
+    await api.send(chat_id, f"✅ Ads {rec['ad']} Unlock সফল!\n\n🎉 আপনার নতুন Key:\n🔑 {code}\n\n"
+                   "⏱️ সাইটে প্রথমবার ব্যবহার করলে টাইমার শুরু হবে।",
+                   {"inline_keyboard": [[{"text": "🌐 Open Site", "url": load_settings()["site_url"], "style": "primary"}],
+                                        [{"text": f"➡️ Next: Ads {nxt}", "callback_data": f"ad:{nxt}", "style": "success"}]]})
 
 
 def _tg_user(users: dict, uid: int) -> dict:
@@ -319,6 +386,8 @@ async def _handle_message(api: TgApi, m: dict):
         _save(TG_USERS_FILE, users)
         if await _gate(api, uid, chat_id):
             await _after_verified(api, uid, chat_id)
+            if len(parts) == 2 and parts[1].startswith("unlock_"):
+                await _ad_unlock(api, uid, chat_id, parts[1][7:])
         return
     _save(TG_USERS_FILE, users)
     if not u.get("verified"):
@@ -335,6 +404,9 @@ async def _handle_message(api: TgApi, m: dict):
         styles = {"30M": "primary"}
         rows = [[{"text": f"{icons[k]} {k} Key", "callback_data": f"k:{k}", "style": styles[k]} for k in DURATIONS]]
         await api.send(chat_id, "🛒 কোন Key কিনতে চান?", {"inline_keyboard": rows})
+    elif label == "Ads To Key":
+        if await _gate(api, uid, chat_id):
+            await api.send(chat_id, "📺 একটি Ads বেছে নিন। অ্যাড শেষ করলেই ফ্রি Key পাবেন 👇", _ads_markup())
     elif label == "Refer":
         link = f"https://t.me/{BOT_USERNAME}?start=ref{uid}"
         pts = load_settings()["refer_points"]
@@ -356,6 +428,10 @@ async def _handle_callback(api: TgApi, cb: dict):
         await api.send(chat_id, "👉 শুরু করতে /start দিন।")
         return
     settings = load_settings()
+    if data.startswith("ad:") and data[3:].isdigit() and 1 <= int(data[3:]) <= ADS_COUNT:
+        if await _gate(api, uid, chat_id):
+            await _ad_request(api, uid, chat_id, int(data[3:]))
+        return
     if data.startswith("k:") and data[2:] in DURATIONS:
         label = data[2:]
         await api.send(chat_id, f"🏷️ এই {label} Key এর দাম {settings['prices'][label]} point 💎",
