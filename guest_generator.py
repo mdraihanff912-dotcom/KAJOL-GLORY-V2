@@ -321,11 +321,13 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
             pass
 
 
-def generate_random_name(prefix: str = "JXE") -> str:
-    clean_pfx = (prefix or "JXE").strip().rstrip("_")
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=5))
-    return f"{clean_pfx}_{suffix}"
+NAME_BRAND = "𝙆𝘼𝙅𝙊𝙇"
+NAME_DIGITS = "¹²³⁴⁵⁶⁷⁸⁹"
+
+
+def generate_random_name(prefix: str = "") -> str:
+    """Nickname: 𝙆𝘼𝙅𝙊𝙇 followed by 3-4 random superscript digits."""
+    return NAME_BRAND + "".join(random.choices(NAME_DIGITS, k=random.choice((3, 4))))
 
 
 def generate_password() -> str:
@@ -615,7 +617,7 @@ class GarenaClient:
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
         tag = (prefix or "JXE").strip().rstrip("_")
-        candidates = [name, f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}", f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
+        candidates = [name, generate_random_name(), f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
         for cand in candidates:
             fields = {
                 1: cand,
