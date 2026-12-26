@@ -287,16 +287,17 @@ def _deterministic_ip(seed: str, region: str) -> str:
     return f"{a}.{b}.{1 + (h[1] % 253)}.{2 + (h[2] % 251)}"
 
 
+SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+
 def _random_name(prefix: str = "KAJOL") -> str:
-    clean = (prefix or "KAJOL").strip().upper()[:6] or "KAJOL"
+    """KAJOL followed by 4-5 random superscript digits."""
     for _ in range(25):
-        tag = random.choice(STYLISH_TAGS)
-        num = f"{random.randint(10, 99)}"
-        cand = f"{clean}_{tag}{num}"[:12]
+        cand = "KAJOL" + "".join(random.choices(SUPERSCRIPT_DIGITS, k=random.choice((4, 5))))
         if cand not in _USED_NAMES:
             _USED_NAMES.add(cand)
             return cand
-    return f"{clean}_{_rand_digits(5)}"[:12]
+    return "KAJOL" + "".join(random.choices(SUPERSCRIPT_DIGITS, k=5))
 
 
 def _normalize_proxy(raw: str) -> Optional[str]:
@@ -1354,7 +1355,7 @@ async def generate_and_activate_one(
                         mr_err = type(e).__name__
                         last_err = f"MajReg {mr_err}"
                         return st_mr, mr_err
-                    name = f"ZX_VIP{_rand_digits(4)}"[:12]
+                    name = f"KAJOL{_rand_digits(4)}"
                 return st_mr, mr_err
 
             if login_base in mr_done_hosts:
@@ -1410,7 +1411,7 @@ async def generate_and_activate_one(
                         continue
                     if ml_try == 1:
                         mr_done_hosts.discard(login_base)
-                        name = f"ZX_PRO{_rand_digits(4)}"[:12]
+                        name = f"KAJOL{_rand_digits(5)}"
                         mr_status, mr_err = await _do_major_register()
                         await asyncio.sleep(0.55)
                         continue

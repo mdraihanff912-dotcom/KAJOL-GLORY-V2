@@ -530,11 +530,41 @@ def _make_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+SESSION_LIVE_SECONDS = 15 * 60  # a device counts as "logged in" while it was seen this recently
+
+
 def _current_user(request):
     token = request.cookies.get("session")
     if not token or token not in _sessions:
         return None
+    _sessions[token]["last_seen"] = time.time()
     return _sessions[token]
+
+
+def _device_id(request) -> str:
+    return request.cookies.get("did") or secrets.token_urlsafe(16)
+
+
+def _other_device_live(username: str, did: str) -> bool:
+    """True if this user has a live session on a different device."""
+    now = time.time()
+    return any(s.get("username") == username and s.get("did") != did
+               and now - s.get("last_seen", 0) < SESSION_LIVE_SECONDS
+               for s in _sessions.values())
+
+
+def _start_session(resp, username: str, is_admin: bool, did: str, max_age: int) -> str:
+    """Creates the session; drops this user's older sessions on the same device."""
+    for t in [t for t, s in _sessions.items() if s.get("username") == username and s.get("did") == did]:
+        del _sessions[t]
+    tok = _make_session_token()
+    _sessions[tok] = {"username": username, "is_admin": is_admin, "did": did, "last_seen": time.time()}
+    resp.set_cookie("session", tok, max_age=max_age, httponly=True)
+    resp.set_cookie("did", did, max_age=86400 * 365, httponly=True)
+    return tok
+
+
+ONE_DEVICE_ERROR = "এই একাউন্টে অন্য মোবাইলে আগে থেকেই লগইন আছে। একসাথে একটি মোবাইলেই ব্যবহার করা যাবে।"
 
 
 # ==================== TEAMS STORAGE ====================
@@ -2720,10 +2750,12 @@ async def api_login(request):
     user_rec = users.get(u)
     if not user_rec or user_rec.get("password") != _hash_password(p):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
-    tok = _make_session_token()
-    _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False)}
-    resp = aiohttp.web.json_response({"ok": True, "is_admin": user_rec.get("is_admin", False)})
-    resp.set_cookie("session", tok, max_age=86400 * 7, httponly=True)
+    did = _device_id(request)
+    is_admin = user_rec.get("is_admin", False)
+    if not is_admin and _other_device_live(u, did):
+        return aiohttp.web.json_response({"ok": False, "error": ONE_DEVICE_ERROR})
+    resp = aiohttp.web.json_response({"ok": True, "is_admin": is_admin})
+    _start_session(resp, u, is_admin, did, 86400 * 7)
     return resp
 
 
@@ -4043,10 +4075,11 @@ async def api_key_login(request):
         users[username] = {"password": "!", "is_admin": False, "credits": tg_bot.STARTING_BALANCE,
                            "guilds": [], "created": time.time()}
         save_users(users)
-    tok = _make_session_token()
-    _sessions[tok] = {"username": username, "is_admin": False}
+    did = _device_id(request)
+    if _other_device_live(username, did):
+        return aiohttp.web.json_response({"ok": False, "error": ONE_DEVICE_ERROR})
     resp = aiohttp.web.json_response({"ok": True, "expires_at": exp})
-    resp.set_cookie("session", tok, max_age=86400, httponly=True)
+    _start_session(resp, username, False, did, 86400)
     return resp
 
 
