@@ -97,6 +97,8 @@ body{padding:0;display:block}
   <section class="panel">
     <h2><i class="fa-solid fa-robot"></i> Add 4 bots</h2>
     <p class="sub">Enter the UID and password of 4 game accounts. Launch uses <b id="cost">4</b> credits and the bots start playing matches. They reconnect on their own if they go offline.</p>
+    <input class="in" id="guild" inputmode="numeric" placeholder="Guild ID" autocomplete="off" style="margin-bottom:6px">
+    <p class="sub">The 4 bots send a join request to this guild. If the guild needs approval, accept them in the game.</p>
     <div id="rows"></div>
     <button class="btn full" id="launch-btn" onclick="launch()"><i class="fa-solid fa-rocket"></i>&nbsp; Launch (<span id="cost2">4</span> credits)</button>
     <div id="launch-msg" class="msg"></div>
@@ -151,9 +153,11 @@ async function launch(){
   if(busy)return;
   const bots=[1,2,3,4].map(i=>({uid:$("uid"+i).value,password:$("pw"+i).value}));
   const m=$("launch-msg");m.className="msg";m.textContent="Checking the 4 logins, please wait...";
+  const clan_id=$("guild").value.trim();
+  if(!clan_id){m.className="msg err";m.textContent="Enter your Guild ID";$("guild").focus();return;}
   busy=true;$("launch-btn").disabled=true;
   try{
-    const d=await post("/api/user/bots/launch",{bots});
+    const d=await post("/api/user/bots/launch",{clan_id,bots});
     if(d.ok){
       m.className="msg ok";m.textContent="Launched. Your bots are starting.";
       $("credits").textContent=d.credits_left;
@@ -182,7 +186,7 @@ async function loadBots(){
     if(!d.squads.length){$("squads").innerHTML='<div class="empty">No bots running yet.</div>';return;}
     $("squads").innerHTML=d.squads.map((s,i)=>{
       const online=s.bots.filter(b=>look(b.status)[0]==="on").length;
-      return `<div class="squad"><div class="squad-h"><span>Squad ${d.squads.length-i} · ${online}/${s.bots.length} online</span><button class="btn small red" onclick="stopSquad('${esc(s.group_id)}')">Stop</button></div>`+
+      return `<div class="squad"><div class="squad-h"><span>Squad ${d.squads.length-i}${s.clan_id?" · Guild "+esc(s.clan_id):""} · ${online}/${s.bots.length} online</span><button class="btn small red" onclick="stopSquad('${esc(s.group_id)}')">Stop</button></div>`+
         s.bots.map(b=>{const[c,t]=look(b.status);return `<div class="bot"><span class="dot ${c}"></span><div class="n">${esc(b.nickname||"UID "+b.uid)}<small>${esc(b.uid)}</small></div><span class="st">${t}</span><span class="gm">${b.matches} games</span></div>`;}).join("")+`</div>`;
     }).join("");
   }catch(_){}
