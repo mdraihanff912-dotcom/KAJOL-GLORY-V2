@@ -5899,6 +5899,17 @@ async def process_account_token(access_token):
         print_error(f'process_account_token: {e}')
         return None
 
+def forget_clan_state(uids):
+    """A new launch sends the join request again, even for bots that asked (maybe another guild) before."""
+    with _clan_file_lock:
+        try:
+            with open(CLAN_STATE_FILE, 'r', encoding='utf-8') as f:
+                done = set(json.load(f))
+            with open(CLAN_STATE_FILE, 'w', encoding='utf-8') as f:
+                json.dump(sorted(done - {str(u) for u in uids}), f)
+        except Exception:
+            pass
+
 async def run_account_worker(ad, label, group_id=None, clan_id=None):
     acc_id = str(ad['account_id'])
     info_task = None

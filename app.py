@@ -4199,7 +4199,7 @@ async def api_user_bots(request):
     squads = []
     for t in _user_squads(s["username"]):
         bots = [_bot_row(str(a.get("uid"))) for a in t.get("accounts", [])]
-        squads.append({"group_id": t.get("group_id"), "created_at": t.get("created_at"), "bots": bots})
+        squads.append({"group_id": t.get("group_id"), "clan_id": t.get("clan_id") or "", "created_at": t.get("created_at"), "bots": bots})
     squads.sort(key=lambda x: x.get("created_at") or 0, reverse=True)
     rec = load_users().get(s["username"], {})
     return aiohttp.web.json_response({"ok": True, "credits": rec.get("credits", 0), "cost": LAUNCH_COST, "squads": squads})
@@ -4214,6 +4214,9 @@ async def api_user_bots_launch(request):
     except Exception:
         return aiohttp.web.json_response({"ok": False, "error": "Bad request"})
     username = s["username"]
+    clan_id = re.sub(r"\s+", "", str(body.get("clan_id", "")))
+    if not re.fullmatch(r"[0-9]{5,20}", clan_id):
+        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Guild ID (numbers only)"})
     raw = body.get("bots") or []
     bots, seen = [], set()
     for b in raw:
@@ -4264,11 +4267,12 @@ async def api_user_bots_launch(request):
             return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
         u["credits"] -= LAUNCH_COST
         gid = "u" + secrets.token_hex(4)
-        u.setdefault("guilds", []).append({"group_id": gid, "count": 4, "at": time.time(), "kind": "own_bots"})
+        u.setdefault("guilds", []).append({"group_id": gid, "count": 4, "at": time.time(), "kind": "own_bots", "clan_id": clan_id})
         save_users(users)
         region = "BD"
-        save_team_file("", region, [{"uid": b["uid"], "password": b["password"]} for b in bots], group_id=gid, owner=username)
-        _start_squad(gid, region, "", bots)
+        br_engine.forget_clan_state([b["uid"] for b in bots])
+        save_team_file(clan_id, region, [{"uid": b["uid"], "password": b["password"]} for b in bots], group_id=gid, owner=username)
+        _start_squad(gid, region, clan_id, bots)
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"], "group_id": gid})
 
 
