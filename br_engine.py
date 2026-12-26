@@ -5899,6 +5899,32 @@ async def process_account_token(access_token):
         print_error(f'process_account_token: {e}')
         return None
 
+BOT_BIO = 'TELEGRAM @KAJOLBRO'
+_bio_done = set()
+
+async def set_bio(ad):
+    """Writes BOT_BIO to the account's in-game bio, once per account while the server runs. A failure never stops the bot."""
+    acc = str(ad.get('account_id'))
+    if acc in _bio_done:
+        return
+    try:
+        base = _normalize_server_url(ad.get('server_url'), ad.get('region', 'BD'))
+        host = base.replace('https://', '').split('/')[0]
+        payload = encrypt_api_bytes(bytes(create_proto({2: 17, 5: {}, 6: {}, 8: BOT_BIO, 9: 1, 11: {}, 12: {}})))
+        async with httpx.AsyncClient(verify=False, timeout=8.0) as hc:
+            for rver in _http_rel_candidates('OB56', host):
+                hdrs = {'Authorization': f"Bearer {ad['token']}", 'X-Unity-Version': '2018.4.12f1', 'X-GA': 'v1 1', 'ReleaseVersion': rver, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': host}
+                r = await hc.post(base.rstrip('/') + '/UpdateSocialBasicInfo', headers=hdrs, content=payload)
+                if r.status_code == 200:
+                    _bio_done.add(acc)
+                    print_success(f'[BIO] {acc} bio set')
+                    return
+                if r.status_code not in (401, 500) and 'PROTOCOL_NOT_AVAILABLE' not in (r.text or ''):
+                    break
+        print_warning(f'[BIO] {acc} not set: {r.status_code} {r.text.strip()[:80]}')
+    except Exception as e:
+        print_warning(f'[BIO] {acc} not set: {type(e).__name__}: {e}')
+
 def forget_clan_state(uids):
     """A new launch sends the join request again, even for bots that asked (maybe another guild) before."""
     with _clan_file_lock:
@@ -5923,6 +5949,7 @@ async def run_account_worker(ad, label, group_id=None, clan_id=None):
     try:
         reg = ad.get('region', 'ID')
         ad['server_url'] = _normalize_server_url(ad.get('server_url'), reg)
+        await set_bio(ad)
         _target_clan = str(clan_id or CLAN_ID or '').strip()
         if (AUTO_JOIN_CLAN or bool(clan_id)) and _target_clan:
             _auid = str(ad.get('auth_uid') or acc_id)
