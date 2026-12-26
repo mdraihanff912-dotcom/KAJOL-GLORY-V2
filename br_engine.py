@@ -5899,7 +5899,7 @@ async def process_account_token(access_token):
         print_error(f'process_account_token: {e}')
         return None
 
-BOT_BIO = 'TELEGRAM @KAJOLBRO'
+BOT_BIO = '[B][FFFFFF] @KAJOLBRO'  # game markup: bold, white
 _bio_done = set()
 
 async def set_bio(ad):
