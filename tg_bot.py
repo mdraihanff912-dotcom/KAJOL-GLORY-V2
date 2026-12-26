@@ -156,6 +156,7 @@ def restart_bot():
     if _bot_task and not _bot_task.done():
         _bot_task.cancel()
     _bot_task = asyncio.create_task(run_bot())
+    _bot_task.add_done_callback(_on_bot_done)
 
 
 # ---------------- keys ----------------
@@ -229,8 +230,8 @@ class TgApi:
         try:
             r = await self.http.post(self.base + method, json=params)
             return r.json()
-        except Exception:
-            return {"ok": False}
+        except Exception as e:
+            return {"ok": False, "network": True, "description": f"{type(e).__name__}: {e}"}
 
     async def send(self, chat_id, text, markup=None):
         p = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
@@ -314,6 +315,86 @@ async def _ad_unlock(api, uid: int, chat_id, token: str):
 
 
 ADMIN_IDS = {int(x) for x in re.findall(r"-?\d+", os.environ.get("TG_ADMIN_IDS", ""))}
+
+
+def stats() -> dict:
+    users = list(_load(TG_USERS_FILE, {}).values())
+    cnt = lambda f: sum(1 for u in users if f(u))
+    keys = load_keys()
+    return {
+        "total": len(users),
+        "verified": cnt(lambda u: u.get("verified")),
+        "referred": cnt(lambda u: u.get("referred_by")),
+        "referrers": cnt(lambda u: u.get("refs", 0) > 0),
+        "ads_users": cnt(lambda u: u.get("ads_unlocks", 0) > 0),
+        "ads_total": sum(u.get("ads_unlocks", 0) for u in users),
+        "buyers": cnt(lambda u: u.get("key_buys", 0) > 0),
+        "buys_total": sum(u.get("key_buys", 0) for u in users),
+        "keys_total": len(keys),
+        "keys_used": sum(1 for k in keys.values() if k.get("activated_by")),
+    }
+
+
+_bc = {"running": False, "total": 0, "sent": 0, "failed": 0, "text": "", "started": 0, "finished": 0}
+
+
+def broadcast_status() -> dict:
+    return dict(_bc)
+
+
+async def _broadcast(text: str):
+    token = get_token()
+    api = TgApi(token)
+    ids = [int(uid) for uid, u in _load(TG_USERS_FILE, {}).items() if u.get("verified") and uid.lstrip("-").isdigit()]
+    _bc.update(running=True, total=len(ids), sent=0, failed=0, text=text[:200], started=time.time(), finished=0)
+    try:
+        for i, uid in enumerate(ids):
+            res = await api.send(uid, text)
+            if not res.get("ok") and res.get("error_code") == 429:
+                await asyncio.sleep(int((res.get("parameters") or {}).get("retry_after", 3)) + 1)
+                res = await api.send(uid, text)
+            if res.get("ok"):
+                _bc["sent"] += 1
+            else:
+                _bc["failed"] += 1
+            if i % 20 == 19:
+                await asyncio.sleep(1)  # stay under Telegram's ~30 msgs/sec limit
+    finally:
+        _bc.update(running=False, finished=time.time())
+
+
+_bc_task = None
+
+
+def start_broadcast(text: str):
+    """Returns (ok, error). Sends text to every verified bot user in the background."""
+    global _bc_task
+    if _bc["running"]:
+        return False, "A broadcast is already running"
+    if not get_token():
+        return False, "Set the bot token first"
+    text = text.strip()
+    if not text:
+        return False, "Write a message first"
+    _bc_task = asyncio.create_task(_broadcast(text[:4000]))
+    return True, ""
+
+
+def admin_create_keys(count: int, minutes: int) -> list:
+    """Admin keys: no points, no limit on how many. Returns the new codes."""
+    keys = load_keys()
+    alphabet = string.ascii_uppercase + string.digits
+    out = []
+    for _ in range(count):
+        while True:
+            code = "KAJOL-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(4))
+            if code not in keys:
+                break
+        keys[code] = {"duration": minutes * 60, "label": f"{minutes}M", "owner_tg": 0, "admin": True,
+                      "created": time.time(), "activated_by": None, "activated_at": None, "expires_at": None}
+        out.append(code)
+    save_keys(keys)
+    return out
 
 
 def stats_text() -> str:
@@ -483,6 +564,14 @@ async def _handle_callback(api: TgApi, cb: dict):
                        {"inline_keyboard": [[{"text": "🌐 Open Site", "url": settings["site_url"], "style": "primary"}]]})
 
 
+def _on_bot_done(task):
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc:
+        print(f"[TG] bot task crashed: {type(exc).__name__}: {exc}")
+
+
 async def run_bot():
     token = get_token()
     if not token:
@@ -491,21 +580,39 @@ async def run_bot():
     global _bot_name
     _bot_name = None
     api = TgApi(token)
-    me = await api.call("getMe")
-    if me.get("ok"):
-        _bot_name = (me.get("result") or {}).get("username")
-        print(f"[TG] bot online: {_bot_name}")
-    else:
-        print("[TG] getMe failed (check token)")
-        return
+    # One failed getMe (network blip, Telegram 5xx) must not switch the bot off:
+    # retry until it works; stop only when Telegram says the token is invalid.
+    delay = 2
+    while True:
+        me = await api.call("getMe")
+        if me.get("ok"):
+            _bot_name = (me.get("result") or {}).get("username")
+            print(f"[TG] bot online: {_bot_name}")
+            break
+        if me.get("error_code") in (401, 404):
+            print(f"[TG] Telegram rejected the token: {me.get('description')}")
+            return
+        print(f"[TG] getMe failed, retrying in {delay}s: {me.get('description')}")
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 30)
     await api.call("deleteWebhook")
     offset = 0
+    last_err = None
     while True:
         try:
             res = await api.call("getUpdates", offset=offset, timeout=25, allowed_updates=["message", "callback_query"])
             if not res.get("ok"):
+                if res.get("error_code") == 401:
+                    print("[TG] token revoked; bot stopped")
+                    _bot_name = None
+                    return
+                desc = str(res.get("description"))
+                if desc != last_err:
+                    print(f"[TG] getUpdates failed: {desc}")
+                    last_err = desc
                 await asyncio.sleep(5)
                 continue
+            last_err = None
             for upd in res.get("result", []):
                 offset = upd["update_id"] + 1
                 try:
