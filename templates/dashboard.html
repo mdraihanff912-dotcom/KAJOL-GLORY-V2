@@ -60,6 +60,17 @@ body{padding:0;display:block}
 .bot .st{font-size:11px;font-weight:800;letter-spacing:.8px;color:var(--dim)}
 .bot .gm{min-width:74px;text-align:right;font-weight:800;color:var(--c3)}
 .empty{padding:18px;text-align:center;color:var(--muted);font-size:13px}
+.modal{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(6,3,16,.72);backdrop-filter:blur(6px)}
+.modal.show{display:flex;animation:fade .25s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.mbox{position:relative;width:min(100%,380px);padding:34px 26px 26px;text-align:center;border-radius:30px;border:1px solid transparent;background:linear-gradient(rgba(21,14,40,.96),rgba(21,14,40,.96)) padding-box,linear-gradient(135deg,var(--c1),var(--c7) 45%,var(--c5)) border-box;box-shadow:0 30px 90px rgba(5,2,15,.8),0 0 80px rgba(168,85,247,.25);animation:pop .35s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes pop{from{opacity:0;transform:translateY(20px) scale(.92)}to{opacity:1;transform:none}}
+.mic{width:76px;height:76px;margin:-70px auto 14px;border-radius:50%;display:grid;place-items:center;font-size:34px;color:#fff;background:linear-gradient(135deg,var(--c5),var(--c6));box-shadow:0 12px 34px rgba(39,211,245,.5);border:4px solid #150e28}
+.mbox h3{font-size:20px;font-weight:800;margin-bottom:8px;background:var(--rainbow);-webkit-background-clip:text;background-clip:text;color:transparent}
+.mbox p{color:var(--dim);font-size:14px;line-height:1.6;margin-bottom:20px}
+.mbox .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;text-decoration:none}
+.mclose{margin-top:12px;width:100%;height:46px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--dim);font-size:13px;font-weight:800;letter-spacing:1px;cursor:pointer}
+.mclose:hover{color:#fff;background:rgba(255,255,255,.12)}
 @media(max-width:520px){.row{grid-template-columns:30px 1fr}.row .in:last-child{grid-column:2}.num{width:30px;height:30px}}
 </style>
 </head>
@@ -96,6 +107,15 @@ body{padding:0;display:block}
     <p class="sub" id="bots-sub">Live status, refreshed every few seconds.</p>
     <div id="squads"><div class="empty">No bots running yet.</div></div>
   </section>
+</div>
+<div class="modal" id="popup" role="dialog" aria-modal="true" aria-labelledby="pop-t">
+  <div class="mbox">
+    <div class="mic"><i class="fa-brands fa-telegram"></i></div>
+    <h3 id="pop-t">Get free coupons</h3>
+    <p>Want free coupons? Join our Telegram channel for free coupons, updates and new offers.</p>
+    <a class="btn green" href="https://t.me/kajolglory" target="_blank" rel="noopener" onclick="closePopup()"><i class="fa-brands fa-telegram"></i> Join Channel</a>
+    <button class="mclose" type="button" onclick="closePopup()">CLOSE</button>
+  </div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -167,6 +187,9 @@ async function loadBots(){
     }).join("");
   }catch(_){}
 }
+function closePopup(){$("popup").classList.remove("show");try{sessionStorage.setItem("kg_popup","1");}catch(_){}}
+try{if(!sessionStorage.getItem("kg_popup"))setTimeout(()=>$("popup").classList.add("show"),500);}catch(_){}
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closePopup();});
 me();loadBots();setInterval(loadBots,4000);
 </script>
 </body>

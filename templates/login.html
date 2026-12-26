@@ -126,6 +126,7 @@ async function submitForm(event){
     const r=await fetch(mode==="reg"?"/api/auth/register":"/api/auth/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const d=await r.json();
     if(!d.ok){err.textContent=d.error||"Something went wrong";return;}
+    try{sessionStorage.removeItem("kg_popup");}catch(_){}
     location.replace(d.is_admin?"/admin-panel":"/dashboard");
   }catch(_){err.textContent="Network error. Please try again.";}
   finally{btn.disabled=false;}

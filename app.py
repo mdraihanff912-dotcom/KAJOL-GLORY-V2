@@ -2299,7 +2299,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             }
             for a in accounts
         ]
-        gid = save_team_file(clan_id, region, team_accounts)
+        gid = save_team_file(clan_id, region, team_accounts, owner=owner_username)
         br_engine.set_group_expected_bots(gid, len(accounts))
         _prog(f"[TEAM SAVED] Created Group {gid} ({len(accounts)} bots)")
 
@@ -2459,8 +2459,33 @@ def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
     return 0
 
 
+def _owned_scope(request):
+    """None for an admin (sees everything). Otherwise (uids, group ids) of the squads this user owns."""
+    s = _current_user(request)
+    if s and s.get("is_admin"):
+        return None
+    uids, gids = set(), set()
+    if s:
+        for t in load_all_team_files():
+            if t.get("owner") != s["username"]:
+                continue
+            gids.add(str(t.get("group_id")))
+            for a in t.get("accounts", []):
+                for k in (a.get("uid"), a.get("account_id")):
+                    if k:
+                        uids.add(str(k))
+    return uids, gids
+
+
+def _acc_visible(a: dict, scope) -> bool:
+    if scope is None:
+        return True
+    return bool({str(a.get("uid") or ""), str(a.get("auth_uid") or ""), str(a.get("account_id") or "")} & scope[0])
+
+
 async def api_stats(request):
-    accs = list(bot_state.accounts.values())
+    scope = _owned_scope(request)
+    accs = [a for a in bot_state.accounts.values() if _acc_visible(a, scope)]
     online = sum(
         1 for a in accs
         if not a.get("is_paused")
@@ -2470,7 +2495,7 @@ async def api_stats(request):
     uptime = max(1, int(time.time() - bot_state.start_time))
     uptime_h = max(0.016, uptime / 3600.0)
     clan_hist = _load_clan_history()
-    teams_raw = load_all_team_files()
+    teams_raw = [t for t in load_all_team_files() if scope is None or str(t.get("group_id")) in scope[1]]
     clan_summaries = {}
     for cid in {str(t.get("clan_id") or "") for t in teams_raw if t.get("clan_id")}:
         ch = clan_hist.get(cid, {})
@@ -2533,7 +2558,7 @@ async def api_stats(request):
 
     data = {
         "accounts": enriched_accs,
-        "logs": bot_state.logs[-150:],
+        "logs": bot_state.logs[-150:] if scope is None else [],
         "total_accounts": len(enriched_accs),
         "total_online": online,
         "total_matches": bot_state.total_matches,
@@ -2562,11 +2587,12 @@ async def api_stats(request):
 
 
 async def api_state(request):
+    scope = _owned_scope(request)
     data = {
         "creating": bot_state.creating,
         "create_meta": bot_state.create_meta,
-        "create_progress": bot_state.create_progress[-40:],
-        "accounts": list(bot_state.accounts.values()),
+        "create_progress": bot_state.create_progress[-40:] if scope is None else [],
+        "accounts": [a for a in bot_state.accounts.values() if _acc_visible(a, scope)],
         "team_groups": list(_team_states.keys()),
     }
     return aiohttp.web.json_response(data)
@@ -2880,7 +2906,8 @@ async def api_start_guild(request):
 
 
 async def api_teams(request):
-    teams = load_all_team_files()
+    scope = _owned_scope(request)
+    teams = [t for t in load_all_team_files() if scope is None or str(t.get("group_id")) in scope[1]]
     hist = _load_clan_history()
     now = time.time()
     first_sync_clans = set()
@@ -3198,6 +3225,8 @@ async def api_squad_info(request):
     bots = []
     token_cache = _load_token_cache()
     for t in load_all_team_files():
+        if not s.get("is_admin") and t.get("owner") != s["username"]:
+            continue  # never show another user's bots (they include passwords)
         tgid = str(t.get("group_id") or t.get("clan_id") or "")
         tcid = str(t.get("clan_id") or "")
         if group_id:
