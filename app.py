@@ -591,7 +591,7 @@ def _invalidate_teams_memo():
     _teams_memo_time = 0.0
 
 
-def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None) -> str:
+def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None, owner: Optional[str] = None) -> str:
     gid = str(group_id).strip() if group_id else _next_unique_group_id(str(clan_id))
     path = os.path.join(TEAMS_DIR, f"group_{gid}.json")
     data = {
@@ -601,6 +601,8 @@ def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional
         "created_at": time.time(),
         "accounts": accounts,
     }
+    if owner:
+        data["owner"] = owner
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     _invalidate_teams_memo()
@@ -2297,7 +2299,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             }
             for a in accounts
         ]
-        gid = save_team_file(clan_id, region, team_accounts)
+        gid = save_team_file(clan_id, region, team_accounts, owner=owner_username)
         br_engine.set_group_expected_bots(gid, len(accounts))
         _prog(f"[TEAM SAVED] Created Group {gid} ({len(accounts)} bots)")
 
@@ -2457,8 +2459,33 @@ def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
     return 0
 
 
+def _owned_scope(request):
+    """None for an admin (sees everything). Otherwise (uids, group ids) of the squads this user owns."""
+    s = _current_user(request)
+    if s and s.get("is_admin"):
+        return None
+    uids, gids = set(), set()
+    if s:
+        for t in load_all_team_files():
+            if t.get("owner") != s["username"]:
+                continue
+            gids.add(str(t.get("group_id")))
+            for a in t.get("accounts", []):
+                for k in (a.get("uid"), a.get("account_id")):
+                    if k:
+                        uids.add(str(k))
+    return uids, gids
+
+
+def _acc_visible(a: dict, scope) -> bool:
+    if scope is None:
+        return True
+    return bool({str(a.get("uid") or ""), str(a.get("auth_uid") or ""), str(a.get("account_id") or "")} & scope[0])
+
+
 async def api_stats(request):
-    accs = list(bot_state.accounts.values())
+    scope = _owned_scope(request)
+    accs = [a for a in bot_state.accounts.values() if _acc_visible(a, scope)]
     online = sum(
         1 for a in accs
         if not a.get("is_paused")
@@ -2468,7 +2495,7 @@ async def api_stats(request):
     uptime = max(1, int(time.time() - bot_state.start_time))
     uptime_h = max(0.016, uptime / 3600.0)
     clan_hist = _load_clan_history()
-    teams_raw = load_all_team_files()
+    teams_raw = [t for t in load_all_team_files() if scope is None or str(t.get("group_id")) in scope[1]]
     clan_summaries = {}
     for cid in {str(t.get("clan_id") or "") for t in teams_raw if t.get("clan_id")}:
         ch = clan_hist.get(cid, {})
@@ -2531,7 +2558,7 @@ async def api_stats(request):
 
     data = {
         "accounts": enriched_accs,
-        "logs": bot_state.logs[-150:],
+        "logs": bot_state.logs[-150:] if scope is None else [],
         "total_accounts": len(enriched_accs),
         "total_online": online,
         "total_matches": bot_state.total_matches,
@@ -2560,11 +2587,12 @@ async def api_stats(request):
 
 
 async def api_state(request):
+    scope = _owned_scope(request)
     data = {
         "creating": bot_state.creating,
         "create_meta": bot_state.create_meta,
-        "create_progress": bot_state.create_progress[-40:],
-        "accounts": list(bot_state.accounts.values()),
+        "create_progress": bot_state.create_progress[-40:] if scope is None else [],
+        "accounts": [a for a in bot_state.accounts.values() if _acc_visible(a, scope)],
         "team_groups": list(_team_states.keys()),
     }
     return aiohttp.web.json_response(data)
@@ -2722,24 +2750,69 @@ async def api_account_restart(request):
 
 
 # User Auth APIs
+REGISTER_BONUS = 4   # credits a new account starts with
+LAUNCH_COST = 4      # credits one launch (4 bots) costs
+MAX_SQUADS_PER_USER = 5
+DEVICES_FILE = os.path.join(CURRENT_DIR, "devices.json")
+
+
+def _client_ip(request) -> str:
+    fwd = request.headers.get("X-Forwarded-For", "")
+    return (fwd.split(",")[0].strip() if fwd else (request.remote or "")) or "?"
+
+
+def _load_devices() -> dict:
+    d = _json_file(DEVICES_FILE, {})
+    d.setdefault("ids", {})
+    d.setdefault("fps", {})
+    return d
+
+
 async def api_register(request):
-    body = await request.json()
+    """One registration per phone. Login has no limit."""
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Bad request"})
     u = str(body.get("username", "")).strip().lower()
-    p = str(body.get("password", "")).strip()
-    if not u or len(p) < 4:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid username or password"})
+    p = str(body.get("password", ""))
+    dev = str(body.get("device", "")).strip()
+    fp = str(body.get("fp", "")).strip()[:64]
+    if not re.fullmatch(r"[a-z0-9_]{3,20}", u):
+        return aiohttp.web.json_response({"ok": False, "error": "Username: 3-20 letters, numbers or _"})
+    if len(p) < 6:
+        return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 6 characters"})
+    if len(dev) < 16:
+        return aiohttp.web.json_response({"ok": False, "error": "Device check failed. Reload the page and try again."})
+    ip = _client_ip(request)
+    ids = {dev[:80]}
+    if request.cookies.get("kg_dev"):
+        ids.add(request.cookies["kg_dev"][:80])
+    devices = _load_devices()
+    fp_key = f"{fp}|{ip}" if fp else ""
+    if any(i in devices["ids"] for i in ids) or (fp_key and fp_key in devices["fps"]):
+        return aiohttp.web.json_response({"ok": False, "error": "This phone has already registered an account. Please login instead."})
     users = load_users()
     if u in users:
-        return aiohttp.web.json_response({"ok": False, "error": "Username already exists"})
+        return aiohttp.web.json_response({"ok": False, "error": "Username already taken"})
     users[u] = {
         "password": _hash_password(p),
         "is_admin": False,
-        "credits": 20,
+        "credits": REGISTER_BONUS,
         "guilds": [],
         "created": time.time(),
     }
     save_users(users)
-    return aiohttp.web.json_response({"ok": True})
+    for i in ids:
+        devices["ids"][i] = u
+    if fp_key:
+        devices["fps"][fp_key] = u
+    _save_json_file(DEVICES_FILE, devices)
+    did = _device_id(request)
+    resp = aiohttp.web.json_response({"ok": True, "credits": REGISTER_BONUS})
+    resp.set_cookie("kg_dev", dev[:80], max_age=86400 * 3650, httponly=True)
+    _start_session(resp, u, False, did, 86400 * 30)
+    return resp
 
 
 async def api_login(request):
@@ -2833,7 +2906,8 @@ async def api_start_guild(request):
 
 
 async def api_teams(request):
-    teams = load_all_team_files()
+    scope = _owned_scope(request)
+    teams = [t for t in load_all_team_files() if scope is None or str(t.get("group_id")) in scope[1]]
     hist = _load_clan_history()
     now = time.time()
     first_sync_clans = set()
@@ -3151,6 +3225,8 @@ async def api_squad_info(request):
     bots = []
     token_cache = _load_token_cache()
     for t in load_all_team_files():
+        if not s.get("is_admin") and t.get("owner") != s["username"]:
+            continue  # never show another user's bots (they include passwords)
         tgid = str(t.get("group_id") or t.get("clan_id") or "")
         tcid = str(t.get("clan_id") or "")
         if group_id:
@@ -4079,38 +4155,181 @@ async def api_admin_tg_broadcast(request):
 
 
 async def api_admin_keys_create(request):
+    """Admin coupons: free, unlimited. (Old route name kept for the admin panel.)"""
     if not _is_admin_req(request):
         return _unauth()
     body = await request.json()
     try:
         count = max(1, min(500, int(body.get("count", 1))))
-        minutes = max(1, min(60 * 24 * 365, int(body.get("minutes", 30))))
+        credits = max(1, min(100000, int(body.get("credits", body.get("minutes", 4)))))
     except Exception:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid count or minutes"})
-    codes = tg_bot.admin_create_keys(count, minutes)
-    return aiohttp.web.json_response({"ok": True, "keys": codes, "minutes": minutes})
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid count or credits"})
+    codes = tg_bot.admin_create_coupons(count, credits)
+    return aiohttp.web.json_response({"ok": True, "keys": codes, "credits": credits})
 
 
-async def api_key_login(request):
-    body = await request.json()
-    code = str(body.get("key", "")).strip().upper()
-    if not code:
-        return aiohttp.web.json_response({"ok": False, "error": "Enter your key"})
-    username = "key_" + code.lower()
-    ok, err, exp = tg_bot.verify_or_activate(code, username)
-    if not ok:
-        return aiohttp.web.json_response({"ok": False, "error": err})
-    users = load_users()
-    if username not in users:
-        users[username] = {"password": "!", "is_admin": False, "credits": tg_bot.STARTING_BALANCE,
-                           "guilds": [], "created": time.time()}
+# ==================== USER BOTS (dashboard) ====================
+_launch_locks: Dict[str, asyncio.Lock] = {}
+
+
+def _user_squads(username: str) -> list:
+    return [t for t in load_all_team_files() if t.get("owner") == username]
+
+
+def _bot_row(uid: str) -> dict:
+    key = bot_state._resolve_uid(uid)
+    rec = bot_state.accounts.get(key) or {}
+    task = bot_state.account_workers.get(uid)
+    status = str(rec.get("status") or ("CONNECTING" if task and not task.done() else "OFFLINE")).upper()
+    if task is None or task.done():
+        status = "OFFLINE" if status != "ERROR" else "ERROR"
+    return {
+        "uid": uid,
+        "nickname": rec.get("nickname") or "",
+        "status": status,
+        "matches": max(int(rec.get("matches", 0) or 0), int(_global_match_counter.get(str(key), 0) or 0)),
+        "level": rec.get("level") or 0,
+    }
+
+
+async def api_user_bots(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    squads = []
+    for t in _user_squads(s["username"]):
+        bots = [_bot_row(str(a.get("uid"))) for a in t.get("accounts", [])]
+        squads.append({"group_id": t.get("group_id"), "created_at": t.get("created_at"), "bots": bots})
+    squads.sort(key=lambda x: x.get("created_at") or 0, reverse=True)
+    rec = load_users().get(s["username"], {})
+    return aiohttp.web.json_response({"ok": True, "credits": rec.get("credits", 0), "cost": LAUNCH_COST, "squads": squads})
+
+
+async def api_user_bots_launch(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Bad request"})
+    username = s["username"]
+    raw = body.get("bots") or []
+    bots, seen = [], set()
+    for b in raw:
+        uid = re.sub(r"\s+", "", str((b or {}).get("uid", "")))
+        pwd = str((b or {}).get("password", "")).strip()
+        if not uid and not pwd:
+            continue
+        if not uid.isdigit() or not pwd:
+            return aiohttp.web.json_response({"ok": False, "error": f"Enter a valid UID and password for every bot (check {uid or 'empty UID'})"})
+        if uid in seen:
+            return aiohttp.web.json_response({"ok": False, "error": f"UID {uid} is entered twice"})
+        seen.add(uid)
+        bots.append({"uid": uid, "password": pwd})
+    if len(bots) != 4:
+        return aiohttp.web.json_response({"ok": False, "error": "Add all 4 bots (UID and password) before launching"})
+    for b in bots:
+        t = bot_state.account_workers.get(b["uid"])
+        if t is not None and not t.done():
+            return aiohttp.web.json_response({"ok": False, "error": f"UID {b['uid']} is already running"})
+    lock = _launch_locks.setdefault(username, asyncio.Lock())
+    if lock.locked():
+        return aiohttp.web.json_response({"ok": False, "error": "A launch is already in progress"})
+    async with lock:
+        if len(_user_squads(username)) >= MAX_SQUADS_PER_USER:
+            return aiohttp.web.json_response({"ok": False, "error": f"You can run at most {MAX_SQUADS_PER_USER} squads. Stop one first."})
+        users = load_users()
+        u = users.get(username)
+        if not u or u.get("credits", 0) < LAUNCH_COST:
+            return aiohttp.web.json_response({"ok": False, "error": f"Not enough credits (need {LAUNCH_COST}, you have {(u or {}).get('credits', 0)})"})
+        # test every login first, so a wrong password never costs credits
+        try:
+            results = await asyncio.wait_for(asyncio.gather(
+                *(br_engine.process_account_uid_pass(b["uid"], b["password"], region_hint="BD") for b in bots),
+                return_exceptions=True), timeout=60)
+        except asyncio.TimeoutError:
+            return aiohttp.web.json_response({"ok": False, "error": "Game server is slow right now. No credits were used, try again."})
+        bad = []
+        for b, r in zip(bots, results):
+            if r == "BANNED":
+                bad.append(f"{b['uid']} (banned)")
+            elif not r or isinstance(r, Exception):
+                bad.append(f"{b['uid']} (wrong UID or password)")
+        if bad:
+            return aiohttp.web.json_response({"ok": False, "error": "Login failed for: " + ", ".join(bad) + ". No credits were used."})
+        users = load_users()
+        u = users.get(username)
+        if not u or u.get("credits", 0) < LAUNCH_COST:
+            return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
+        u["credits"] -= LAUNCH_COST
+        gid = "u" + secrets.token_hex(4)
+        u.setdefault("guilds", []).append({"group_id": gid, "count": 4, "at": time.time(), "kind": "own_bots"})
         save_users(users)
-    did = _device_id(request)
-    if _other_device_live(username, did):
-        return aiohttp.web.json_response({"ok": False, "error": ONE_DEVICE_ERROR})
-    resp = aiohttp.web.json_response({"ok": True, "expires_at": exp})
-    _start_session(resp, username, False, did, 86400)
-    return resp
+        region = "BD"
+        save_team_file("", region, [{"uid": b["uid"], "password": b["password"]} for b in bots], group_id=gid, owner=username)
+        _start_squad(gid, region, "", bots)
+    return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"], "group_id": gid})
+
+
+def _start_squad(gid: str, region: str, clan: str, bots: list):
+    br_engine.set_group_expected_bots(gid, len(bots))
+    for b in bots:
+        uid = str(b["uid"])
+        bot_state.update_status(uid, "CONNECTING", 0)
+        task = asyncio.create_task(br_engine.account_loop_guest(
+            uid, b["password"], region_override=region, clan_override=clan or None, group_id=gid))
+        bot_state.account_workers[uid] = task
+
+
+async def api_user_bots_stop(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    body = await request.json()
+    gid = str(body.get("group_id", "")).strip()
+    team = next((t for t in _user_squads(s["username"]) if str(t.get("group_id")) == gid), None)
+    if not team:
+        return aiohttp.web.json_response({"ok": False, "error": "Squad not found"})
+    for a in team.get("accounts", []):
+        uid = str(a.get("uid"))
+        t = bot_state.account_workers.pop(uid, None)
+        if t:
+            t.cancel()
+        key = bot_state._resolve_uid(uid)
+        bot_state.update_status(key, "OFFLINE")
+        bot_state.accounts.pop(key, None)
+    try:
+        os.remove(os.path.join(TEAMS_DIR, f"group_{gid}.json"))
+    except OSError:
+        pass
+    _invalidate_teams_memo()
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def _bot_watchdog():
+    """Every 45s: a squad bot whose worker task has died is started again, so bots do not stay offline."""
+    while True:
+        await asyncio.sleep(45)
+        try:
+            for t in load_all_team_files():
+                gid = str(t.get("group_id") or "")
+                reg = t.get("region") or "BD"
+                for a in t.get("accounts", []):
+                    uid, pwd = str(a.get("uid") or ""), str(a.get("password") or "")
+                    if not uid or not pwd:
+                        continue
+                    task = bot_state.account_workers.get(uid)
+                    if task is not None and not task.done():
+                        continue
+                    key = bot_state._resolve_uid(uid)
+                    if (bot_state.accounts.get(key) or {}).get("status") == "ERROR" and task is not None:
+                        continue  # the worker stopped itself (banned account): do not retry forever
+                    bot_state.log(f"[WATCHDOG] Restarting offline bot {uid}", "warning")
+                    bot_state.account_workers[uid] = asyncio.create_task(br_engine.account_loop_guest(
+                        uid, pwd, region_override=reg, clan_override=(t.get("clan_id") or None), group_id=gid))
+        except Exception as e:
+            print_error(f"watchdog: {e}")
 
 
 def create_web_app() -> aiohttp.web.Application:
@@ -4194,7 +4413,9 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/keys/create", api_admin_keys_create)
     app.router.add_get("/api/admin/tg_bot", api_admin_tg_bot)
     app.router.add_post("/api/admin/tg_bot", api_admin_tg_bot)
-    app.router.add_post("/api/auth/key_login", api_key_login)
+    app.router.add_get("/api/user/bots", api_user_bots)
+    app.router.add_post("/api/user/bots/launch", api_user_bots_launch)
+    app.router.add_post("/api/user/bots/stop", api_user_bots_stop)
 
     return app
 
@@ -4218,6 +4439,8 @@ async def main():
     print_info(f"Guild Dashboard  : http://localhost:{WEB_PORT}/dashboard")
     print_info(f"Live Console     : http://localhost:{WEB_PORT}/index")
     print_info(f"Admin Panel      : http://localhost:{WEB_PORT}/admin-panel")
+
+    asyncio.get_running_loop().create_task(_bot_watchdog())
 
     # Autoload active squad files
     existing_teams = load_all_team_files()

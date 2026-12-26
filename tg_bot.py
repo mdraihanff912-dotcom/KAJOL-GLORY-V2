@@ -1,7 +1,8 @@
-"""KAJOL GLORY: access keys and the Telegram key-shop bot.
+"""KAJOL GLORY: the Telegram coupon-shop bot.
 
-Storage is plain JSON next to app.py (same as users.json). Keys are created by
-the Telegram bot (bought with referral points) and activated on the website.
+Storage is plain JSON next to app.py (same as users.json). Coupons are created by
+the Telegram bot (bought with referral points, or earned by finishing an ad) and
+redeemed for credits on the website.
 The bot token is read from TELEGRAM_BOT_TOKEN and is never stored in the repo.
 """
 import asyncio
@@ -16,11 +17,12 @@ from typing import Optional
 import httpx
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-KEYS_FILE = os.path.join(CURRENT_DIR, "keys.json")
 TG_USERS_FILE = os.path.join(CURRENT_DIR, "tg_users.json")
 TG_SETTINGS_FILE = os.path.join(CURRENT_DIR, "tg_settings.json")
 
-STARTING_BALANCE = 4  # points a brand-new key account starts with
+COUPONS_FILE = os.path.join(CURRENT_DIR, "coupons.json")  # shared with the website (app.py)
+COUPON_CREDITS = 4  # credits a coupon bought with points is worth
+ADS_COUPON_CREDITS = int(os.environ.get("ADS_COUPON_CREDITS", "1"))  # credits per finished ad
 DURATIONS = {"30M": 1800}
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "KAJOL_GUILD_GLORY_BOT").lstrip("@")
 DEFAULT_SITE_URL = os.environ.get("SITE_URL", "https://kajol-glory.up.railway.app")
@@ -159,65 +161,24 @@ def restart_bot():
     _bot_task.add_done_callback(_on_bot_done)
 
 
-# ---------------- keys ----------------
-def load_keys() -> dict:
-    return _load(KEYS_FILE, {})
-
-
-def save_keys(keys: dict):
-    _save(KEYS_FILE, keys)
-
-
-def generate_key(owner_tg: int, label: str) -> str:
-    keys = load_keys()
+# ---------------- coupons ----------------
+def create_coupon(credits: int, owner_tg: int = 0, source: str = "points") -> str:
+    """Writes a new unused coupon worth `credits` into coupons.json (redeemed on the website)."""
+    coupons = _load(COUPONS_FILE, {})
     alphabet = string.ascii_uppercase + string.digits
     while True:
-        code = "KAJOL-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(4))
-        if code not in keys:
+        code = "KAJOL-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(6))
+        if code not in coupons:
             break
-    keys[code] = {"duration": DURATIONS[label], "label": label, "owner_tg": owner_tg,
-                  "created": time.time(), "activated_by": None, "activated_at": None, "expires_at": None}
-    save_keys(keys)
+    coupons[code] = {"credits": int(credits), "created": time.time(), "used_by": None,
+                     "owner_tg": owner_tg, "source": source}
+    _save(COUPONS_FILE, coupons)
     return code
 
 
-def key_is_expired(rec: dict, now: Optional[float] = None) -> bool:
-    return bool(rec.get("expires_at")) and (now or time.time()) >= rec["expires_at"]
-
-
-def verify_or_activate(code: str, username: str):
-    """Returns (ok, error, expires_at). First use starts the countdown."""
-    code = str(code or "").strip().upper()
-    keys = load_keys()
-    rec = keys.get(code)
-    if not rec:
-        return False, "Invalid key", None
-    if rec.get("activated_by") and rec["activated_by"] != username:
-        return False, "This key is already used by another account", None
-    if key_is_expired(rec):
-        return False, "This key has expired", None
-    if not rec.get("activated_by"):
-        rec["activated_by"] = username
-        rec["activated_at"] = time.time()
-        rec["expires_at"] = rec["activated_at"] + rec["duration"]
-        save_keys(keys)
-    return True, "", rec["expires_at"]
-
-
-def sweep_expired(on_expire) -> None:
-    """Calls on_expire(username, code) once for each newly expired activated key."""
-    keys = load_keys()
-    changed = False
-    for code, rec in keys.items():
-        if rec.get("activated_by") and key_is_expired(rec) and not rec.get("expired_handled"):
-            rec["expired_handled"] = True
-            changed = True
-            try:
-                on_expire(rec["activated_by"], code)
-            except Exception:
-                pass
-    if changed:
-        save_keys(keys)
+def admin_create_coupons(count: int, credits: int) -> list:
+    """Admin coupons: no points needed, no limit on how many. Returns the new codes."""
+    return [create_coupon(credits, 0, "admin") for _ in range(count)]
 
 
 # ---------------- telegram bot ----------------
@@ -240,8 +201,8 @@ class TgApi:
         return await self.call("sendMessage", **p)
 
 
-BTN_ADS = "📺 Ads To Key"
-BTN_POINT, BTN_KEY, BTN_NEW, BTN_REFER = "💎 My Point", "🔑 My Key", "🆕 New Key", "🤝 Refer"
+BTN_ADS = "📺 Ads To Coupon"
+BTN_POINT, BTN_KEY, BTN_NEW, BTN_REFER = "💎 My Point", "🎟️ My Coupon", "🆕 New Coupon", "🤝 Refer"
 MENU = {"keyboard": [[{"text": BTN_POINT, "style": "primary"}, {"text": BTN_KEY, "style": "success"}],
                      [{"text": BTN_NEW, "style": "danger"}, {"text": BTN_REFER, "style": "primary"}],
                      [{"text": BTN_ADS, "style": "success"}]],
@@ -286,8 +247,8 @@ async def _ad_request(api, uid: int, chat_id, n: int):
     ads[token] = {"uid": uid, "ad": n, "created": now}
     _save(ADS_FILE, ads)
     await api.send(chat_id, f"📺 Ads {n}\n\n1️⃣ নিচের বাটনে ক্লিক করে অ্যাড শেষ করুন\n"
-                   "2️⃣ Unlock লিংকে গেলে আপনি অটোমেটিক বটে ফিরে আসবেন এবং নতুন Key পাবেন।",
-                   {"inline_keyboard": [[{"text": "🔓 Unlock Key", "url": link, "style": "success"}]]})
+                   "2️⃣ Unlock লিংকে গেলে আপনি অটোমেটিক বটে ফিরে আসবেন এবং নতুন Coupon পাবেন।",
+                   {"inline_keyboard": [[{"text": "🔓 Unlock Coupon", "url": link, "style": "success"}]]})
 
 
 async def _ad_unlock(api, uid: int, chat_id, token: str):
@@ -303,13 +264,13 @@ async def _ad_unlock(api, uid: int, chat_id, token: str):
     _save(ADS_FILE, ads)
     users = _load(TG_USERS_FILE, {})
     u = _tg_user(users, uid)
-    code = generate_key(uid, "30M")
+    code = create_coupon(ADS_COUPON_CREDITS, uid, "ads")
     u["last_key"] = code
     u["ads_unlocks"] = u.get("ads_unlocks", 0) + 1
     _save(TG_USERS_FILE, users)
     nxt = rec["ad"] % ADS_COUNT + 1
-    await api.send(chat_id, f"✅ Ads {rec['ad']} Unlock সফল!\n\n🎉 আপনার নতুন Key:\n🔑 {code}\n\n"
-                   "⏱️ সাইটে প্রথমবার ব্যবহার করলে টাইমার শুরু হবে।",
+    await api.send(chat_id, f"✅ Ads {rec['ad']} Unlock সফল!\n\n🎉 আপনার নতুন Coupon ({ADS_COUPON_CREDITS} ক্রেডিট):\n🎟️ {code}\n\n"
+                   "🌐 সাইটের ড্যাশবোর্ডে Redeem করে ক্রেডিট নিন।",
                    {"inline_keyboard": [[{"text": "🌐 Open Site", "url": load_settings()["site_url"], "style": "primary"}],
                                         [{"text": f"➡️ Next: Ads {nxt}", "callback_data": f"ad:{nxt}", "style": "success"}]]})
 
@@ -320,7 +281,7 @@ ADMIN_IDS = {int(x) for x in re.findall(r"-?\d+", os.environ.get("TG_ADMIN_IDS",
 def stats() -> dict:
     users = list(_load(TG_USERS_FILE, {}).values())
     cnt = lambda f: sum(1 for u in users if f(u))
-    keys = load_keys()
+    coupons = _load(COUPONS_FILE, {})
     return {
         "total": len(users),
         "verified": cnt(lambda u: u.get("verified")),
@@ -330,8 +291,8 @@ def stats() -> dict:
         "ads_total": sum(u.get("ads_unlocks", 0) for u in users),
         "buyers": cnt(lambda u: u.get("key_buys", 0) > 0),
         "buys_total": sum(u.get("key_buys", 0) for u in users),
-        "keys_total": len(keys),
-        "keys_used": sum(1 for k in keys.values() if k.get("activated_by")),
+        "keys_total": len(coupons),
+        "keys_used": sum(1 for k in coupons.values() if k.get("used_by")),
     }
 
 
@@ -380,23 +341,6 @@ def start_broadcast(text: str):
     return True, ""
 
 
-def admin_create_keys(count: int, minutes: int) -> list:
-    """Admin keys: no points, no limit on how many. Returns the new codes."""
-    keys = load_keys()
-    alphabet = string.ascii_uppercase + string.digits
-    out = []
-    for _ in range(count):
-        while True:
-            code = "KAJOL-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(4))
-            if code not in keys:
-                break
-        keys[code] = {"duration": minutes * 60, "label": f"{minutes}M", "owner_tg": 0, "admin": True,
-                      "created": time.time(), "activated_by": None, "activated_at": None, "expires_at": None}
-        out.append(code)
-    save_keys(keys)
-    return out
-
-
 def stats_text() -> str:
     users = list(_load(TG_USERS_FILE, {}).values())
     cnt = lambda f: sum(1 for u in users if f(u))
@@ -405,11 +349,11 @@ def stats_text() -> str:
             f"✅ ভেরিফাইড: {cnt(lambda u: u.get('verified'))}\n"
             f"🤝 রেফার দিয়ে এসেছে: {cnt(lambda u: u.get('referred_by'))}\n"
             f"🏆 রেফার করেছে (অন্তত ১ জন): {cnt(lambda u: u.get('refs', 0) > 0)}\n"
-            f"📺 Ads To Key ব্যবহার করেছে: {cnt(lambda u: u.get('ads_unlocks', 0) > 0)} জন "
+            f"📺 Ads To Coupon ব্যবহার করেছে: {cnt(lambda u: u.get('ads_unlocks', 0) > 0)} জন "
             f"(মোট {sum(u.get('ads_unlocks', 0) for u in users)} বার)\n"
-            f"🆕 পয়েন্ট দিয়ে Key কিনেছে: {cnt(lambda u: u.get('key_buys', 0) > 0)} জন "
+            f"🆕 পয়েন্ট দিয়ে Coupon কিনেছে: {cnt(lambda u: u.get('key_buys', 0) > 0)} জন "
             f"(মোট {sum(u.get('key_buys', 0) for u in users)} বার)\n"
-            f"🔑 Key আছে: {cnt(lambda u: u.get('last_key'))}")
+            f"🎟️ Coupon আছে: {cnt(lambda u: u.get('last_key'))}")
 
 
 def _tg_user(users: dict, uid: int) -> dict:
@@ -500,19 +444,20 @@ async def _handle_message(api: TgApi, m: dict):
         await api.send(chat_id, "👉 শুরু করতে /start দিন।")
         return
     label = re.sub(r"^[^A-Za-z/]+", "", text)  # ignore the leading emoji
+    label = {"My Key": "My Coupon", "New Key": "New Coupon", "Ads To Key": "Ads To Coupon"}.get(label, label)
     if label == "My Point":
         await api.send(chat_id, f"💎 আপনার মোট পয়েন্ট: {u['points']}\n👥 রেফার করেছেন: {u['refs']} জন", MENU)
-    elif label == "My Key":
+    elif label == "My Coupon":
         k = u.get("last_key")
-        await api.send(chat_id, f"🔑 আপনার শেষ Key:\n{k}" if k else "😕 আপনি এখনো কোনো Key তৈরি করেননি।", MENU)
-    elif label == "New Key":
-        icons = {"30M": "⚡"}
+        await api.send(chat_id, f"🎟️ আপনার শেষ Coupon:\n{k}" if k else "😕 আপনি এখনো কোনো Coupon তৈরি করেননি।", MENU)
+    elif label == "New Coupon":
+        icons = {"30M": "🎟️"}
         styles = {"30M": "primary"}
-        rows = [[{"text": f"{icons[k]} {k} Key", "callback_data": f"k:{k}", "style": styles[k]} for k in DURATIONS]]
-        await api.send(chat_id, "🛒 কোন Key কিনতে চান?", {"inline_keyboard": rows})
-    elif label == "Ads To Key":
+        rows = [[{"text": f"{icons[k]} {COUPON_CREDITS} Credit Coupon", "callback_data": f"k:{k}", "style": styles[k]} for k in DURATIONS]]
+        await api.send(chat_id, "🛒 কোন Coupon কিনতে চান?", {"inline_keyboard": rows})
+    elif label == "Ads To Coupon":
         if await _gate(api, uid, chat_id):
-            await api.send(chat_id, "📺 একটি Ads বেছে নিন। অ্যাড শেষ করলেই ফ্রি Key পাবেন 👇", _ads_markup())
+            await api.send(chat_id, "📺 একটি Ads বেছে নিন। অ্যাড শেষ করলেই ফ্রি Coupon পাবেন 👇", _ads_markup())
     elif label == "Refer":
         link = f"https://t.me/{BOT_USERNAME}?start=ref{uid}"
         pts = load_settings()["refer_points"]
@@ -540,7 +485,7 @@ async def _handle_callback(api: TgApi, cb: dict):
         return
     if data.startswith("k:") and data[2:] in DURATIONS:
         label = data[2:]
-        await api.send(chat_id, f"🏷️ এই {label} Key এর দাম {settings['prices'][label]} point 💎",
+        await api.send(chat_id, f"🏷️ {COUPON_CREDITS} ক্রেডিটের Coupon এর দাম {settings['prices'][label]} point 💎",
                        {"inline_keyboard": [[{"text": "🛍️ Buy Now", "callback_data": f"b:{label}", "style": "success"}]]})
     elif data.startswith("b:") and data[2:] in DURATIONS:
         label = data[2:]
@@ -553,13 +498,12 @@ async def _handle_callback(api: TgApi, cb: dict):
             await api.send(chat_id, f"❌ পর্যাপ্ত পয়েন্ট নেই। দরকার {price}, আছে {u['points']}।\n🤝 Refer করে পয়েন্ট জমান।")
             return
         u["points"] -= price
-        code = generate_key(uid, label)
+        code = create_coupon(COUPON_CREDITS, uid, "points")
         u["last_key"] = code
         u["key_buys"] = u.get("key_buys", 0) + 1
         _save(TG_USERS_FILE, users)
-        await api.send(chat_id, f"🎉 আপনার {label} Key তৈরি হয়েছে!\n\n🔑 {code}\n\n"
-                       "🌐 নিচের বাটনে সাইটে গিয়ে এই Key দিয়ে লগইন করুন।\n"
-                       "⏱️ প্রথমবার ব্যবহার করলে টাইমার শুরু হবে।\n"
+        await api.send(chat_id, f"🎉 আপনার Coupon তৈরি হয়েছে ({COUPON_CREDITS} ক্রেডিট)!\n\n🎟️ {code}\n\n"
+                       "🌐 নিচের বাটনে সাইটে গিয়ে ড্যাশবোর্ডে এই Coupon Redeem করুন।\n"
                        f"💎 বাকি পয়েন্ট: {u['points']}",
                        {"inline_keyboard": [[{"text": "🌐 Open Site", "url": settings["site_url"], "style": "primary"}]]})
 
