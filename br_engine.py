@@ -3798,6 +3798,8 @@ def _create_clan_payload(clan_id):
         return None
 
 async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None, release_version=None):
+    """Sends the guild join request. Uses its own short-lived HTTP client (the shared
+    one can be exhausted or tied to another event loop) and retries network failures."""
     try:
         region = (str(region_hint or '').strip() or _get_region_from_jwt(jwt_token)).upper()
         base_url = _normalize_server_url(server_url or _get_region_url(region), region)
@@ -3806,24 +3808,35 @@ async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None, relea
             return (False, 'payload build failed')
         _chost = base_url.replace('https://', '').split('/')[0]
         _pref_rel = 'OB56'
-        r = None
-        for rver in _http_rel_candidates(_pref_rel, _chost):
-            hdrs = {'Authorization': f'Bearer {jwt_token}', 'X-Unity-Version': '2018.4.12f1', 'X-GA': 'v1 1', 'X-GA-SV': str(int(time.time())), 'ReleaseVersion': rver, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': _chost, 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip'}
-            r = await client.post(base_url.rstrip('/') + '/RequestJoinClan', headers=hdrs, content=payload, timeout=15.0)
-            if r.status_code == 200:
-                _HTTP_REL_OVERRIDE[_chost] = rver
-                break
-            if r.status_code not in (401, 500) and 'PROTOCOL_NOT_AVAILABLE' not in (r.text or ''):
-                break
-        _cmsg = (r.text.strip()[:80] if r is not None and r.status_code != 200 else '')
-        print_info(f"[CLAN] Join status: {getattr(r, 'status_code', '?')}{f' ({_cmsg})' if _cmsg else ''} | Region: {region} | Host: {base_url}")
-        if r is not None and r.status_code == 200:
-            print_success(f'[CLAN] Join request sent for clan {clan_id}')
-            return (True, '')
-        return (False, r.text.strip()[:120])
+        last_err = ''
+        for net_try in range(3):
+            r = None
+            try:
+                async with httpx.AsyncClient(verify=False, timeout=15.0, transport=httpx.AsyncHTTPTransport(verify=False, local_address='0.0.0.0')) as jc:
+                    for rver in _http_rel_candidates(_pref_rel, _chost):
+                        hdrs = {'Authorization': f'Bearer {jwt_token}', 'X-Unity-Version': '2018.4.12f1', 'X-GA': 'v1 1', 'X-GA-SV': str(int(time.time())), 'ReleaseVersion': rver, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': _chost, 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip'}
+                        r = await jc.post(base_url.rstrip('/') + '/RequestJoinClan', headers=hdrs, content=payload)
+                        if r.status_code == 200:
+                            _HTTP_REL_OVERRIDE[_chost] = rver
+                            break
+                        if r.status_code not in (401, 500) and 'PROTOCOL_NOT_AVAILABLE' not in (r.text or ''):
+                            break
+            except Exception as e:
+                last_err = f'{type(e).__name__}: {e!r}'
+                print_warning(f'[CLAN] Join network error (try {net_try + 1}/3): {last_err}')
+                await asyncio.sleep(1.5 * (net_try + 1))
+                continue
+            _cmsg = (r.text.strip()[:80] if r is not None and r.status_code != 200 else '')
+            print_info(f"[CLAN] Join status: {getattr(r, 'status_code', '?')}{f' ({_cmsg})' if _cmsg else ''} | Region: {region} | Host: {base_url}")
+            if r is not None and r.status_code == 200:
+                print_success(f'[CLAN] Join request sent for clan {clan_id}')
+                return (True, '')
+            return (False, r.text.strip()[:120] if r is not None else 'no response')
+        print_error(f'[CLAN] Join failed after 3 tries: {last_err}')
+        return (False, last_err or 'network error')
     except Exception as e:
-        print_error(f'[CLAN] Join error: {e}')
-        return (False, str(e))
+        print_error(f'[CLAN] Join error: {type(e).__name__}: {e!r}')
+        return (False, f'{type(e).__name__}: {e}')
 
 async def _process_social_packet(raw_bytes, account_data, tag='MAIN'):
     try:
