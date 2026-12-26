@@ -3827,7 +3827,7 @@ async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None, relea
                 await asyncio.sleep(1.5 * (net_try + 1))
                 continue
             _cmsg = (r.text.strip()[:80] if r is not None and r.status_code != 200 else '')
-            print_info(f"[CLAN] Join status: {getattr(r, 'status_code', '?')}{f' ({_cmsg})' if _cmsg else ''} | Region: {region} | Host: {base_url}")
+            print_info(f"[CLAN] Join status: {getattr(r, 'status_code', '?')}{f' ({_cmsg})' if _cmsg else ''} | Region: {region} | JWT region: {_get_region_from_jwt(jwt_token)} | Host: {base_url}")
             if r is not None and r.status_code == 200:
                 print_success(f'[CLAN] Join request sent for clan {clan_id}')
                 return (True, '')

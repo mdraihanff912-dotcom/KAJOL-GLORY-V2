@@ -1521,6 +1521,10 @@ async def generate_and_activate_one(
             actual_region = _detect_actual_region(jwt_token, raw_srv, final_tree) or reg_upper
             if is_ind and actual_region != "IND":
                 return None, f"Got {actual_region} (Need IND Proxy)"
+            if reg_upper == "BD" and actual_region in ("BR", "US", "NA", "SAC"):
+                # Garena put this guest in another region (decided by the generating IP);
+                # a guild from BD can not be joined from there, so do not use the account.
+                return None, f"Got {actual_region} (Need BD)"
 
             _WIN_VARIANT[reg_upper] = variant
             _WIN_LOGIN_HOST[reg_upper] = login_base
