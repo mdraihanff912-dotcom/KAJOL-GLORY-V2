@@ -4061,6 +4061,36 @@ async def api_admin_tg_bot(request):
     return aiohttp.web.json_response({"ok": True, **tg_bot.bot_status()})
 
 
+async def api_admin_tg_stats(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    return aiohttp.web.json_response({"ok": True, **tg_bot.stats(), "broadcast": tg_bot.broadcast_status()})
+
+
+async def api_admin_tg_broadcast(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    if request.method == "POST":
+        body = await request.json()
+        ok, err = tg_bot.start_broadcast(str(body.get("text", "")))
+        if not ok:
+            return aiohttp.web.json_response({"ok": False, "error": err})
+    return aiohttp.web.json_response({"ok": True, **tg_bot.broadcast_status()})
+
+
+async def api_admin_keys_create(request):
+    if not _is_admin_req(request):
+        return _unauth()
+    body = await request.json()
+    try:
+        count = max(1, min(500, int(body.get("count", 1))))
+        minutes = max(1, min(60 * 24 * 365, int(body.get("minutes", 30))))
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid count or minutes"})
+    codes = tg_bot.admin_create_keys(count, minutes)
+    return aiohttp.web.json_response({"ok": True, "keys": codes, "minutes": minutes})
+
+
 async def api_key_login(request):
     body = await request.json()
     code = str(body.get("key", "")).strip().upper()
@@ -4158,6 +4188,10 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/deposit/action", api_admin_deposit_action)
     app.router.add_get("/api/admin/tg_settings", api_admin_tg_settings)
     app.router.add_post("/api/admin/tg_settings", api_admin_tg_settings)
+    app.router.add_get("/api/admin/tg_stats", api_admin_tg_stats)
+    app.router.add_get("/api/admin/tg_broadcast", api_admin_tg_broadcast)
+    app.router.add_post("/api/admin/tg_broadcast", api_admin_tg_broadcast)
+    app.router.add_post("/api/admin/keys/create", api_admin_keys_create)
     app.router.add_get("/api/admin/tg_bot", api_admin_tg_bot)
     app.router.add_post("/api/admin/tg_bot", api_admin_tg_bot)
     app.router.add_post("/api/auth/key_login", api_key_login)

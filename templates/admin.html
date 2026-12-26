@@ -384,6 +384,29 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             </div>
         </div>
 
+        <div class="card" id="tgadmin">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-users"></i></div><div class="card-title">Bot Users, Keys &amp; Broadcast</div></div>
+            <div class="card-body">
+                <div id="tga-stats" class="info"><i class="fa-solid fa-circle-info"></i><div>Loading...</div></div>
+                <button class="btn" style="width:100%;justify-content:center" onclick="loadTgStats()"><i class="fa-solid fa-rotate"></i> Refresh</button>
+
+                <div class="field" style="margin-top:14px"><label>Create keys (admin, unlimited, no points)</label>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap">
+                        <input id="ak-count" type="number" min="1" max="500" value="1" placeholder="How many" style="flex:1;min-width:90px">
+                        <input id="ak-min" type="number" min="1" value="30" placeholder="Minutes" style="flex:1;min-width:90px">
+                        <button type="button" class="btn btn-violet" onclick="createAdminKeys()"><i class="fa-solid fa-key"></i> Create</button>
+                    </div>
+                    <textarea id="ak-out" readonly rows="4" style="width:100%;margin-top:8px;display:none"></textarea>
+                </div>
+
+                <div class="field" style="margin-top:14px"><label>Broadcast to all verified bot users</label>
+                    <textarea id="bc-text" rows="4" style="width:100%" placeholder="Message text"></textarea>
+                </div>
+                <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="sendBroadcast()"><i class="fa-solid fa-bullhorn"></i> Send Broadcast</button>
+                <div id="bc-status" class="msg"></div>
+            </div>
+        </div>
+
         <div class="card" id="tgbot">
             <div class="card-head"><div class="card-ic"><i class="fa-brands fa-telegram"></i></div><div class="card-title">Telegram Bot Keys</div></div>
             <div class="card-body">
@@ -1008,8 +1031,52 @@ async function loadTg(){
         for(const k of ["30M"]) document.getElementById("tg-p"+k).value = d.prices[k];
         document.getElementById("tg-ref").value = d.refer_points;
         document.getElementById("tg-site").value = d.site_url;
-        loadBotStatus();
+        loadBotStatus(); loadTgStats();
     }catch(e){}
+}
+async function loadTgStats(){
+    try{
+        const d = await (await fetch("/api/admin/tg_stats")).json();
+        if(!d.ok) return;
+        document.querySelector("#tga-stats div").innerHTML =
+            "Total users: <b>"+d.total+"</b> (verified "+d.verified+")<br>"+
+            "Joined by refer: "+d.referred+" | Referrers: "+d.referrers+"<br>"+
+            "Ads To Key: "+d.ads_users+" users ("+d.ads_total+" keys)<br>"+
+            "Bought with points: "+d.buyers+" users ("+d.buys_total+" keys)<br>"+
+            "Keys: "+d.keys_total+" total, "+d.keys_used+" used";
+        showBc(d.broadcast);
+    }catch(e){}
+}
+function showBc(b){
+    const el = document.getElementById("bc-status");
+    if(!b || !b.total){ el.textContent=""; return; }
+    el.textContent = (b.running ? "Sending... " : "Done. ") + "sent "+b.sent+" / "+b.total+", failed "+b.failed;
+    el.className = "msg ok";
+}
+async function createAdminKeys(){
+    const count = parseInt(document.getElementById("ak-count").value||"1",10);
+    const minutes = parseInt(document.getElementById("ak-min").value||"30",10);
+    const r = await fetch("/api/admin/keys/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({count, minutes})});
+    const d = await r.json();
+    if(!d.ok){ toast(d.error||"Failed","error"); return; }
+    const box = document.getElementById("ak-out");
+    box.style.display="block"; box.value = d.keys.join("\n");
+    toast(d.keys.length+" key(s) created","success");
+    loadTgStats();
+}
+async function sendBroadcast(){
+    const text = document.getElementById("bc-text").value.trim();
+    if(!text){ toast("Write a message first","error"); return; }
+    if(!confirm("Send this message to all bot users?")) return;
+    const r = await fetch("/api/admin/tg_broadcast", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({text})});
+    const d = await r.json();
+    if(!d.ok){ toast(d.error||"Failed","error"); return; }
+    toast("Broadcast started","success");
+    const iv = setInterval(async()=>{
+        const s = await (await fetch("/api/admin/tg_broadcast")).json();
+        showBc(s);
+        if(!s.running) clearInterval(iv);
+    }, 2000);
 }
 async function loadBotStatus(){
     try{
