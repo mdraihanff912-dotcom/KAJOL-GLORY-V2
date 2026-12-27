@@ -71,14 +71,14 @@ body{min-height:100vh;display:grid;place-items:center;padding:20px;overflow-x:hi
     <button type="button" id="t-login" class="on" onclick="tab('login')">LOGIN</button>
     <button type="button" id="t-reg" onclick="tab('reg')">REGISTER</button>
   </div>
-  <div id="bonus" class="bonus hide"><i class="fa-solid fa-gift"></i> Register now and get 4 free credits. One account per phone.</div>
+  <div id="bonus" class="bonus hide"><i class="fa-solid fa-gift"></i> এখনই রেজিস্টার করে ৪টি ফ্রি ক্রেডিট নিন। এক ফোনে একটি একাউন্ট।</div>
   <form id="form" onsubmit="submitForm(event)" autocomplete="on">
-    <div class="field"><i class="fa-solid fa-user" aria-hidden="true"></i><input id="u" type="text" placeholder="Username" autocomplete="username" autocapitalize="none" required autofocus></div>
-    <div class="field"><i class="fa-solid fa-lock" aria-hidden="true"></i><input id="p" type="password" placeholder="Password" autocomplete="current-password" required></div>
-    <div class="field hide" id="f-p2"><i class="fa-solid fa-lock" aria-hidden="true"></i><input id="p2" type="password" placeholder="Confirm password" autocomplete="new-password"></div>
+    <div class="field"><i class="fa-solid fa-user" aria-hidden="true"></i><input id="u" type="text" placeholder="ইউজারনেম" autocomplete="username" autocapitalize="none" required autofocus></div>
+    <div class="field"><i class="fa-solid fa-lock" aria-hidden="true"></i><input id="p" type="password" placeholder="পাসওয়ার্ড" autocomplete="current-password" required></div>
+    <div class="field hide" id="f-p2"><i class="fa-solid fa-lock" aria-hidden="true"></i><input id="p2" type="password" placeholder="আবার পাসওয়ার্ড দিন" autocomplete="new-password"></div>
     <div id="err" class="err" role="alert" aria-live="polite"></div>
-    <button class="btn" type="submit" id="btn"><i class="fa-solid fa-right-to-bracket"></i>&nbsp; <span id="btn-t">Login</span></button>
-    <a class="tg" href="https://t.me/KAJOL_GUILD_GLORY_BOT" target="_blank" rel="noopener"><i class="fa-brands fa-telegram"></i> Get coupons on Telegram</a>
+    <button class="btn" type="submit" id="btn"><i class="fa-solid fa-right-to-bracket"></i>&nbsp; <span id="btn-t">লগইন</span></button>
+    <a class="tg" href="https://t.me/KAJOL_GUILD_GLORY_BOT" target="_blank" rel="noopener"><i class="fa-brands fa-telegram"></i> টেলিগ্রামে কুপন নিন</a>
     <div class="tg-sub">@KAJOL_GUILD_GLORY_BOT</div>
   </form>
   <div class="foot">KAJOL GLORY · Access Portal</div>
@@ -93,7 +93,7 @@ function tab(m){
   document.getElementById("f-p2").classList.toggle("hide",m!=="reg");
   document.getElementById("p2").required=(m==="reg");
   document.getElementById("p").autocomplete=(m==="reg"?"new-password":"current-password");
-  document.getElementById("btn-t").textContent=(m==="reg"?"Create account (+4 credits)":"Login");
+  document.getElementById("btn-t").textContent=(m==="reg"?"একাউন্ট খুলুন (+4 ক্রেডিট)":"লগইন");
   document.getElementById("err").textContent="";
 }
 // A stable id for this phone (kept in the browser) plus a light hardware fingerprint.
@@ -119,16 +119,16 @@ async function submitForm(event){
   const err=document.getElementById("err"), btn=document.getElementById("btn");
   err.textContent="";
   const username=document.getElementById("u").value.trim(), password=document.getElementById("p").value;
-  if(mode==="reg"&&password!==document.getElementById("p2").value){err.textContent="Passwords do not match";return;}
+  if(mode==="reg"&&password!==document.getElementById("p2").value){err.textContent="দুটি পাসওয়ার্ড মিলছে না";return;}
   btn.disabled=true;
   try{
     const body=mode==="reg"?{username,password,device:deviceId(),fp:await fingerprint()}:{username,password};
     const r=await fetch(mode==="reg"?"/api/auth/register":"/api/auth/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const d=await r.json();
-    if(!d.ok){err.textContent=d.error||"Something went wrong";return;}
+    if(!d.ok){err.textContent=d.error||"কিছু একটা সমস্যা হয়েছে";return;}
     try{sessionStorage.removeItem("kg_popup");}catch(_){}
     location.replace(d.is_admin?"/admin-panel":"/dashboard");
-  }catch(_){err.textContent="Network error. Please try again.";}
+  }catch(_){err.textContent="নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।";}
   finally{btn.disabled=false;}
 }
 if(location.hash==="#register")tab("reg");

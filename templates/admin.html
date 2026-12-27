@@ -569,7 +569,7 @@ async function submitPw(e){
         const d = await r.json();
         if(d.ok){ showAdminContent(); }
         else { err.innerText = d.error || "Wrong password"; }
-    }catch(ex){ err.innerText = "Network error"; }
+    }catch(ex){ err.innerText = "নেটওয়ার্ক সমস্যা"; }
     finally{loginButton.disabled = false;loginButton.innerHTML = '<i class="fa-solid fa-unlock"></i> Unlock Admin';}
 }
 
@@ -616,15 +616,15 @@ async function loadStats(){
 }
 
 async function bulkAction(action){
-    if(action === "clear_logs" && !(await adminConfirm("Clear Logs", "Clear all live console logs from memory?"))) return;
-    if(action === "restart_all" && !(await adminConfirm("Restart All Squads", "Reconnect every active squad and restart matchmaking?"))) return;
+    if(action === "clear_logs" && !(await adminConfirm("লগ মুছবেন", "সব লাইভ লগ মুছে ফেলবেন?"))) return;
+    if(action === "restart_all" && !(await adminConfirm("সব স্কোয়াড রিস্টার্ট", "সব চালু স্কোয়াড আবার কানেক্ট করে ম্যাচ শুরু করবেন?"))) return;
     try{
         const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action})});
         const d = await r.json();
         const okMsg = action === "sync_guilds" ? `Synced ${d.synced||0} guilds` : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
-        toast(d.ok ? okMsg : (d.error||"Failed"), d.ok ? "success" : "error");
+        toast(d.ok ? okMsg : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
         refreshAll();
-    }catch(e){ toast("Network error", "error"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 let _logFilter = "all";
@@ -680,21 +680,21 @@ async function loadSquads(){
 }
 
 async function admTeamAct(gid, action){
-    if(action === "restart" && !(await adminConfirm("Restart Squad #" + gid, "Reconnect all bots in Squad #" + gid + "?"))) return;
+    if(action === "restart" && !(await adminConfirm("স্কোয়াড #" + gid + " রিস্টার্ট", "স্কোয়াড #" + gid + " এর সব বট আবার কানেক্ট করবেন?"))) return;
     try{
         await fetch("/api/team/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({group_id: gid, action})});
-        toast("Updated Squad #" + gid, "success");
+        toast("আপডেট হয়েছে: স্কোয়াড #" + gid, "success");
         setTimeout(refreshAll, 500);
-    }catch(e){ toast("Action failed", "error"); }
+    }catch(e){ toast("কাজটি হয়নি", "error"); }
 }
 
 async function admTeamDel(gid){
-    if(!(await adminConfirm("Delete Squad #" + gid, "Stop and permanently remove Squad #" + gid + "?"))) return;
+    if(!(await adminConfirm("স্কোয়াড #" + gid + " মুছবেন", "স্কোয়াড #" + gid + " বন্ধ করে চিরতরে মুছে ফেলবেন?"))) return;
     try{
         await fetch("/api/team/delete", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({group_id: gid})});
-        toast("Deleted Squad #" + gid, "success");
+        toast("মোছা হয়েছে: স্কোয়াড #" + gid, "success");
         setTimeout(refreshAll, 500);
-    }catch(e){ toast("Delete failed", "error"); }
+    }catch(e){ toast("মোছা যায়নি", "error"); }
 }
 
 async function loadEngineSettings(){
@@ -721,9 +721,9 @@ async function saveEngineSettings(){
     try{
         const r = await fetch("/api/admin/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
         const d = await r.json();
-        if(d.ok){ msg.className="msg ok"; msg.innerText="Settings applied live!"; toast("Engine settings updated", "success"); }
-        else { msg.className="msg err"; msg.innerText=d.error||"Failed"; }
-    }catch(e){ toast("Network error", "error"); }
+        if(d.ok){ msg.className="msg ok"; msg.innerText="সেটিংস চালু হয়েছে"; toast("সেটিংস আপডেট হয়েছে", "success"); }
+        else { msg.className="msg err"; msg.innerText=d.error||"ব্যর্থ হয়েছে"; }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 async function createNotice(){
@@ -731,7 +731,7 @@ async function createNotice(){
     const msg = document.getElementById("nt-msg").value.trim();
     const resp = document.getElementById("nt-resp");
     resp.className = "msg";
-    if(!title || !msg){ toast("Title & message required", "error"); return; }
+    if(!title || !msg){ toast("শিরোনাম ও মেসেজ দিন", "error"); return; }
     try{
         const r = await fetch("/api/admin/notice/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({title, message: msg})});
         const d = await r.json();
@@ -740,13 +740,13 @@ async function createNotice(){
             resp.innerText = "✅ Notice posted!";
             document.getElementById("nt-title").value = "";
             document.getElementById("nt-msg").value = "";
-            toast("Notice posted", "success");
+            toast("নোটিশ পোস্ট হয়েছে", "success");
             loadNotices();
         } else {
             resp.className = "msg err";
-            resp.innerText = "❌ " + (d.error || "Failed");
+            resp.innerText = "❌ " + (d.error || "ব্যর্থ হয়েছে");
         }
-    }catch(e){ toast("Network error", "error"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 async function loadNotices(){
@@ -766,11 +766,11 @@ async function loadNotices(){
     }catch(e){}
 }
 
-function adminConfirm(title, message, withInput=false, placeholder="", okLabel="Confirm"){
+function adminConfirm(title, message, withInput=false, placeholder="", okLabel="হ্যাঁ"){
     const bg = document.getElementById("adm-pop-bg");
     const inp = document.getElementById("adm-pop-input");
     const yesBtn = document.getElementById("adm-pop-yes");
-    document.getElementById("adm-pop-tt").innerText = title || "Confirm";
+    document.getElementById("adm-pop-tt").innerText = title || "নিশ্চিত করুন";
     document.getElementById("adm-pop-msg").innerText = message || "";
     inp.style.display = withInput ? "block" : "none";
     inp.value = "";
@@ -787,12 +787,12 @@ function adminConfirm(title, message, withInput=false, placeholder="", okLabel="
 }
 
 async function dismissNotice(id){
-    if(!(await adminConfirm("Delete Notice", "Remove this notice for all users?"))) return;
+    if(!(await adminConfirm("নোটিশ মুছবেন", "সব ইউজারের জন্য এই নোটিশ মুছে ফেলবেন?"))) return;
     try{
         await fetch("/api/admin/notice/dismiss", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id})});
-        toast("Notice deleted", "success");
+        toast("নোটিশ মোছা হয়েছে", "success");
         loadNotices();
-    }catch(e){ toast("Failed", "error"); }
+    }catch(e){ toast("ব্যর্থ হয়েছে", "error"); }
 }
 
 async function createCoupon(){
@@ -800,7 +800,7 @@ async function createCoupon(){
     const count = Math.max(1, Math.min(20, parseInt((document.getElementById("cp-count")?.value) || "1", 10)));
     const msg = document.getElementById("cp-msg");
     msg.className = "msg";
-    if(!credits || credits < 1){ toast("Credits ≥ 1", "error"); return; }
+    if(!credits || credits < 1){ toast("ক্রেডিট কমপক্ষে ১ হতে হবে", "error"); return; }
     try{
         const r = await fetch("/api/admin/coupon/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({credits, count})});
         const d = await r.json();
@@ -810,10 +810,10 @@ async function createCoupon(){
             msg.innerHTML = list.length > 1
                 ? `✅ Generated <b>${list.length}</b> codes (${d.credits} cr) <button class="adm-sm gold" type="button" onclick="copyCode('${esc(list.join("\\n"))}')" style="margin-left:8px">Copy All</button>`
                 : "✅ <b>" + esc(d.code) + "</b> (" + d.credits + " credits)";
-            toast(`Created ${list.length} coupon(s)`, "success");
+            toast(`${list.length}টি কুপন তৈরি হয়েছে`, "success");
             loadCoupons(); loadStats();
-        } else { msg.className = "msg err"; msg.innerText = "❌ " + (d.error||"Failed"); }
-    }catch(e){ toast("Network error", "error"); }
+        } else { msg.className = "msg err"; msg.innerText = "❌ " + (d.error||"ব্যর্থ হয়েছে"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 async function addCredits(){
@@ -821,18 +821,18 @@ async function addCredits(){
     const amount = parseInt(document.getElementById("ac-amt").value,10);
     const msg = document.getElementById("ac-msg");
     msg.className = "msg";
-    if(!username){ toast("Username required", "error"); return; }
-    if(!amount){ toast("Amount required", "error"); return; }
+    if(!username){ toast("ইউজারনেম দিন", "error"); return; }
+    if(!amount){ toast("পরিমাণ দিন", "error"); return; }
     try{
         const r = await fetch("/api/admin/credits/add", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, amount})});
         const d = await r.json();
         if(d.ok){
             msg.className = "msg ok";
-            msg.innerText = "✅ Added. New balance: " + d.new_balance;
-            toast("Credits added", "success");
+            msg.innerText = "✅ যোগ হয়েছে। নতুন ব্যালেন্স: " + d.new_balance;
+            toast("ক্রেডিট যোগ হয়েছে", "success");
             loadUsers(); loadStats();
-        } else { msg.className = "msg err"; msg.innerText = "❌ " + (d.error||"Failed"); }
-    }catch(e){ toast("Network error", "error"); }
+        } else { msg.className = "msg err"; msg.innerText = "❌ " + (d.error||"ব্যর্থ হয়েছে"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 let _couponFilter = "all";
@@ -844,22 +844,22 @@ function setCouponFilter(mode, btn){
 }
 
 async function deleteCoupon(code){
-    if(!(await adminConfirm("Delete Coupon", "Delete coupon " + code + "?"))) return;
+    if(!(await adminConfirm("কুপন মুছবেন", "কুপন " + code + " মুছে ফেলবেন?"))) return;
     try{
         await fetch("/api/admin/coupon/delete", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({code})});
-        toast("Deleted " + code, "success");
+        toast("মোছা হয়েছে: " + code, "success");
         loadCoupons(); loadStats();
-    }catch(e){ toast("Failed", "error"); }
+    }catch(e){ toast("ব্যর্থ হয়েছে", "error"); }
 }
 
 async function clearUsedCoupons(){
-    if(!(await adminConfirm("Clear Used Coupons", "Remove all already redeemed coupons?"))) return;
+    if(!(await adminConfirm("ব্যবহৃত কুপন মুছবেন", "ব্যবহার হয়ে যাওয়া সব কুপন মুছে ফেলবেন?"))) return;
     try{
         const r = await fetch("/api/admin/coupon/delete", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({mode:"used"})});
         const d = await r.json();
-        toast("Cleared " + (d.removed||0) + " used coupons", "success");
+        toast((d.removed||0) + "টি ব্যবহৃত কুপন মোছা হয়েছে", "success");
         loadCoupons(); loadStats();
-    }catch(e){ toast("Failed", "error"); }
+    }catch(e){ toast("ব্যর্থ হয়েছে", "error"); }
 }
 
 async function loadCoupons(){
@@ -891,20 +891,20 @@ async function admQuickCredit(username, delta){
     try{
         const r = await fetch("/api/admin/credits/add", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, amount: delta})});
         const d = await r.json();
-        toast(d.ok ? `${username}: ${d.new_balance} credits` : (d.error||"Failed"), d.ok ? "success" : "error");
+        toast(d.ok ? `${username}: ${d.new_balance} credits` : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
         loadUsers(); loadStats();
-    }catch(e){ toast("Network error", "error"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 async function admResetPw(username){
-    const pw = await adminConfirm("Reset Password", "Enter new password (min 4 chars) for " + username, true, "New password...", "Update Password");
+    const pw = await adminConfirm("পাসওয়ার্ড বদলান", username + " এর নতুন পাসওয়ার্ড দিন (কমপক্ষে ৪ অক্ষর)", true, "নতুন পাসওয়ার্ড...", "পাসওয়ার্ড আপডেট");
     if(pw === null) return;
-    if(String(pw).trim().length < 4){ toast("Min 4 characters required", "error"); return; }
+    if(String(pw).trim().length < 4){ toast("কমপক্ষে ৪ অক্ষর দিন", "error"); return; }
     try{
         const r = await fetch("/api/admin/user/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, action:"reset_password", password: String(pw).trim()})});
         const d = await r.json();
-        toast(d.ok ? "Password updated for " + username : (d.error||"Failed"), d.ok ? "success" : "error");
-    }catch(e){ toast("Network error", "error"); }
+        toast(d.ok ? "পাসওয়ার্ড আপডেট হয়েছে: " + username : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 function toggleCreateUserBox(){
@@ -916,29 +916,29 @@ async function admCreateUser(){
     const username = (document.getElementById("nu-name")?.value || "").trim().toLowerCase();
     const password = (document.getElementById("nu-pw")?.value || "").trim();
     const credits = parseInt(document.getElementById("nu-cr")?.value || "0", 10);
-    if(username.length < 3){ toast("Username min 3 chars", "error"); return; }
-    if(password.length < 4){ toast("Password min 4 chars", "error"); return; }
+    if(username.length < 3){ toast("ইউজারনেম কমপক্ষে ৩ অক্ষর", "error"); return; }
+    if(password.length < 4){ toast("পাসওয়ার্ড কমপক্ষে ৪ অক্ষর", "error"); return; }
     try{
         const r = await fetch("/api/admin/user/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, action:"create_user", password, credits})});
         const d = await r.json();
         if(d.ok){
-            toast("Created user @" + d.username, "success");
+            toast("ইউজার তৈরি হয়েছে: @" + d.username, "success");
             document.getElementById("nu-name").value = "";
             document.getElementById("nu-pw").value = "";
             toggleCreateUserBox();
             loadUsers(); loadStats();
-        } else { toast(d.error || "Failed", "error"); }
-    }catch(e){ toast("Network error", "error"); }
+        } else { toast(d.error || "ব্যর্থ হয়েছে", "error"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 async function admDeleteUser(username){
-    if(!(await adminConfirm("Delete User", "Permanently delete user " + username + "?"))) return;
+    if(!(await adminConfirm("ইউজার মুছবেন", "ইউজার " + username + " চিরতরে মুছে ফেলবেন?"))) return;
     try{
         const r = await fetch("/api/admin/user/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, action:"delete_user"})});
         const d = await r.json();
-        toast(d.ok ? "Deleted user " + username : (d.error||"Failed"), d.ok ? "success" : "error");
+        toast(d.ok ? "ইউজার মোছা হয়েছে: " + username : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
         loadUsers(); loadStats();
-    }catch(e){ toast("Network error", "error"); }
+    }catch(e){ toast("নেটওয়ার্ক সমস্যা", "error"); }
 }
 
 async function loadUsers(){
@@ -978,7 +978,7 @@ async function loadHistory(){
 }
 
 function copyCode(code){
-    if(navigator.clipboard){ navigator.clipboard.writeText(code).then(()=>toast("Copied", "success")); }
+    if(navigator.clipboard){ navigator.clipboard.writeText(code).then(()=>toast("কপি হয়েছে", "success")); }
     else { toast("Code: " + code, "info"); }
 }
 
@@ -1007,7 +1007,7 @@ async function saveShop(){
     for(const k of ["1","2","3","4"]) prices[k] = parseInt(document.getElementById("sh-p"+k).value||"0",10);
     const r = await fetch("/api/admin/shop", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({bkash:document.getElementById("sh-bkash").value, nagad:document.getElementById("sh-nagad").value, prices})});
     const d = await r.json();
-    toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
+    toast(d.ok ? "সেভ হয়েছে" : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
 }
 let tgChannels = [];
 function renderChannels(){
@@ -1016,8 +1016,8 @@ function renderChannels(){
 }
 function addChannel(){
     const chat = document.getElementById("tg-ch-chat").value.trim();
-    if(!chat){ toast("Enter the channel @username or id","error"); return; }
-    if(tgChannels.some(c=>c.chat===chat)){ toast("Already added","error"); return; }
+    if(!chat){ toast("চ্যানেলের @username বা আইডি দিন","error"); return; }
+    if(tgChannels.some(c=>c.chat===chat)){ toast("আগেই যোগ করা হয়েছে","error"); return; }
     tgChannels.push({chat, title:document.getElementById("tg-ch-title").value.trim(), link:document.getElementById("tg-ch-link").value.trim()});
     for(const id of ["tg-ch-chat","tg-ch-title","tg-ch-link"]) document.getElementById(id).value="";
     renderChannels();
@@ -1058,20 +1058,20 @@ async function createAdminKeys(){
     const credits = parseInt(document.getElementById("ak-min").value||"4",10);
     const r = await fetch("/api/admin/keys/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({count, credits})});
     const d = await r.json();
-    if(!d.ok){ toast(d.error||"Failed","error"); return; }
+    if(!d.ok){ toast(d.error||"ব্যর্থ হয়েছে","error"); return; }
     const box = document.getElementById("ak-out");
     box.style.display="block"; box.value = d.keys.join("\n");
-    toast(d.keys.length+" coupon(s) created","success");
+    toast(d.keys.length+"টি কুপন তৈরি হয়েছে","success");
     loadTgStats();
 }
 async function sendBroadcast(){
     const text = document.getElementById("bc-text").value.trim();
-    if(!text){ toast("Write a message first","error"); return; }
-    if(!confirm("Send this message to all bot users?")) return;
+    if(!text){ toast("আগে মেসেজ লিখুন","error"); return; }
+    if(!confirm("সব বট ইউজারকে এই মেসেজ পাঠাবেন?")) return;
     const r = await fetch("/api/admin/tg_broadcast", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({text})});
     const d = await r.json();
-    if(!d.ok){ toast(d.error||"Failed","error"); return; }
-    toast("Broadcast started","success");
+    if(!d.ok){ toast(d.error||"ব্যর্থ হয়েছে","error"); return; }
+    toast("ব্রডকাস্ট শুরু হয়েছে","success");
     const iv = setInterval(async()=>{
         const s = await (await fetch("/api/admin/tg_broadcast")).json();
         showBc(s);
@@ -1090,14 +1090,14 @@ async function startBot(){
     const tok = document.getElementById("tg-token").value.trim();
     const r = await fetch("/api/admin/tg_bot", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"start", bot_token:tok})});
     const d = await r.json();
-    toast(d.ok ? "Bot started: @"+d.username : (d.error||"Failed"), d.ok ? "success" : "error");
+    toast(d.ok ? "বট চালু হয়েছে: @"+d.username : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
     if(d.ok) document.getElementById("tg-token").value="";
     loadBotStatus();
 }
 async function stopBot(){
     const r = await fetch("/api/admin/tg_bot", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"stop"})});
     await r.json();
-    toast("Bot stopped", "success");
+    toast("বট বন্ধ হয়েছে", "success");
     loadBotStatus();
 }
 async function saveTg(){
@@ -1105,7 +1105,7 @@ async function saveTg(){
     for(const k of ["30M"]) prices[k] = parseInt(document.getElementById("tg-p"+k).value||"0",10);
     const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:tgChannels, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
     const d = await r.json();
-    toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
+    toast(d.ok ? "সেভ হয়েছে" : (d.error||"ব্যর্থ হয়েছে"), d.ok ? "success" : "error");
 }
 async function loadDeposits(){
     try{
@@ -1122,7 +1122,7 @@ async function loadDeposits(){
 async function depositAction(id, action){
     const r = await fetch("/api/admin/deposit/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id, action})});
     const d = await r.json();
-    toast(d.ok ? (action==="approve"?"Approved, balance added":"Rejected") : (d.error||"Failed"), d.ok?"success":"error");
+    toast(d.ok ? (action==="approve"?"অনুমোদিত, ব্যালেন্স যোগ হয়েছে":"বাতিল হয়েছে") : (d.error||"ব্যর্থ হয়েছে"), d.ok?"success":"error");
     loadDeposits(); loadUsers();
 }
 
