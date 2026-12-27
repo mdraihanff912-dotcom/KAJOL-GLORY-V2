@@ -2779,11 +2779,11 @@ async def api_register(request):
     dev = str(body.get("device", "")).strip()
     fp = str(body.get("fp", "")).strip()[:64]
     if not re.fullmatch(r"[a-z0-9_]{3,20}", u):
-        return aiohttp.web.json_response({"ok": False, "error": "Username: 3-20 letters, numbers or _"})
+        return aiohttp.web.json_response({"ok": False, "error": "ইউজারনেম ৩-২০ অক্ষরের হতে হবে (ইংরেজি অক্ষর, সংখ্যা বা _)"})
     if len(p) < 6:
-        return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 6 characters"})
+        return aiohttp.web.json_response({"ok": False, "error": "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে"})
     if len(dev) < 16:
-        return aiohttp.web.json_response({"ok": False, "error": "Device check failed. Reload the page and try again."})
+        return aiohttp.web.json_response({"ok": False, "error": "ডিভাইস যাচাই করা যায়নি। পেজ রিলোড করে আবার চেষ্টা করুন।"})
     ip = _client_ip(request)
     ids = {dev[:80]}
     if request.cookies.get("kg_dev"):
@@ -2791,10 +2791,10 @@ async def api_register(request):
     devices = _load_devices()
     fp_key = f"{fp}|{ip}" if fp else ""
     if any(i in devices["ids"] for i in ids) or (fp_key and fp_key in devices["fps"]):
-        return aiohttp.web.json_response({"ok": False, "error": "This phone has already registered an account. Please login instead."})
+        return aiohttp.web.json_response({"ok": False, "error": "এই ফোন থেকে আগে একাউন্ট খোলা হয়েছে। লগইন করুন।"})
     users = load_users()
     if u in users:
-        return aiohttp.web.json_response({"ok": False, "error": "Username already taken"})
+        return aiohttp.web.json_response({"ok": False, "error": "এই ইউজারনেম আগে থেকেই আছে"})
     users[u] = {
         "password": _hash_password(p),
         "is_admin": False,
@@ -2822,7 +2822,7 @@ async def api_login(request):
     users = load_users()
     user_rec = users.get(u)
     if not user_rec or user_rec.get("password") != _hash_password(p):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
+        return aiohttp.web.json_response({"ok": False, "error": "ইউজারনেম বা পাসওয়ার্ড ভুল"})
     did = _device_id(request)
     is_admin = user_rec.get("is_admin", False)
     if not is_admin and _other_device_live(u, did):
@@ -2864,7 +2864,7 @@ async def api_redeem(request):
     code = str(body.get("code", "")).strip().upper()
     coupons = load_coupons()
     if code not in coupons or coupons[code].get("used_by"):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid or expired coupon"})
+        return aiohttp.web.json_response({"ok": False, "error": "কুপনটি ভুল অথবা মেয়াদ শেষ"})
     credits = coupons[code].get("credits", 0)
     coupons[code]["used_by"] = s["username"]
     coupons[code]["used_at"] = time.time()
@@ -3160,7 +3160,7 @@ async def api_team_action(request):
             elif not group_id and clan_id and tcid == clan_id:
                 target_teams.append(t)
         if not target_teams:
-            return aiohttp.web.json_response({"ok": False, "error": "Squad not found"})
+            return aiohttp.web.json_response({"ok": False, "error": "স্কোয়াড পাওয়া যায়নি"})
 
         affected = 0
         for t in target_teams:
@@ -4189,7 +4189,24 @@ def _bot_row(uid: str) -> dict:
         "status": status,
         "matches": max(int(rec.get("matches", 0) or 0), int(_global_match_counter.get(str(key), 0) or 0)),
         "level": rec.get("level") or 0,
+        "game_id": str(rec.get("account_id") or key),
     }
+
+
+_glory_refresh_ts: Dict[str, float] = {}
+
+
+def _attach_glory(clan_id: str, region: str, bots: list) -> None:
+    """Adds each bot's weekly guild glory from the last guild sync; re-syncs in the background."""
+    cid = str(clan_id or "")
+    ch = _load_clan_history().get(cid, {}) if cid else {}
+    members = ch.get("member_glory") or {}
+    for b in bots:
+        ids = (b.pop("game_id", ""), b["uid"])
+        b["glory"] = next((int(members[i]) for i in ids if i in members), None)
+    if cid.isdigit() and time.time() - _glory_refresh_ts.get(cid, 0.0) >= 30:
+        _glory_refresh_ts[cid] = time.time()
+        asyncio.create_task(fetch_clan_info_live(cid, region=region, force=True))
 
 
 async def api_user_bots(request):
@@ -4199,6 +4216,7 @@ async def api_user_bots(request):
     squads = []
     for t in _user_squads(s["username"]):
         bots = [_bot_row(str(a.get("uid"))) for a in t.get("accounts", [])]
+        _attach_glory(t.get("clan_id"), t.get("region") or "BD", bots)
         squads.append({"group_id": t.get("group_id"), "clan_id": t.get("clan_id") or "", "created_at": t.get("created_at"), "bots": bots})
     squads.sort(key=lambda x: x.get("created_at") or 0, reverse=True)
     rec = load_users().get(s["username"], {})
@@ -4216,7 +4234,7 @@ async def api_user_bots_launch(request):
     username = s["username"]
     clan_id = re.sub(r"\s+", "", str(body.get("clan_id", "")))
     if not re.fullmatch(r"[0-9]{5,20}", clan_id):
-        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Guild ID (numbers only)"})
+        return aiohttp.web.json_response({"ok": False, "error": "সঠিক গিল্ড আইডি দিন (শুধু সংখ্যা)"})
     raw = body.get("bots") or []
     bots, seen = [], set()
     for b in raw:
@@ -4225,46 +4243,46 @@ async def api_user_bots_launch(request):
         if not uid and not pwd:
             continue
         if not uid.isdigit() or not pwd:
-            return aiohttp.web.json_response({"ok": False, "error": f"Enter a valid UID and password for every bot (check {uid or 'empty UID'})"})
+            return aiohttp.web.json_response({"ok": False, "error": f"প্রতিটি বটের সঠিক UID ও পাসওয়ার্ড দিন (দেখুন: {uid or 'খালি UID'})"})
         if uid in seen:
-            return aiohttp.web.json_response({"ok": False, "error": f"UID {uid} is entered twice"})
+            return aiohttp.web.json_response({"ok": False, "error": f"UID {uid} দুইবার দেওয়া হয়েছে"})
         seen.add(uid)
         bots.append({"uid": uid, "password": pwd})
     if len(bots) != 4:
-        return aiohttp.web.json_response({"ok": False, "error": "Add all 4 bots (UID and password) before launching"})
+        return aiohttp.web.json_response({"ok": False, "error": "চালু করার আগে ৪টি বটের UID ও পাসওয়ার্ড দিন"})
     for b in bots:
         t = bot_state.account_workers.get(b["uid"])
         if t is not None and not t.done():
-            return aiohttp.web.json_response({"ok": False, "error": f"UID {b['uid']} is already running"})
+            return aiohttp.web.json_response({"ok": False, "error": f"UID {b['uid']} আগে থেকেই চলছে"})
     lock = _launch_locks.setdefault(username, asyncio.Lock())
     if lock.locked():
-        return aiohttp.web.json_response({"ok": False, "error": "A launch is already in progress"})
+        return aiohttp.web.json_response({"ok": False, "error": "একটি লঞ্চ চলছে, একটু অপেক্ষা করুন"})
     async with lock:
         if len(_user_squads(username)) >= MAX_SQUADS_PER_USER:
-            return aiohttp.web.json_response({"ok": False, "error": f"You can run at most {MAX_SQUADS_PER_USER} squads. Stop one first."})
+            return aiohttp.web.json_response({"ok": False, "error": f"সর্বোচ্চ {MAX_SQUADS_PER_USER}টি স্কোয়াড চালানো যাবে। আগে একটি বন্ধ করুন।"})
         users = load_users()
         u = users.get(username)
         if not u or u.get("credits", 0) < LAUNCH_COST:
-            return aiohttp.web.json_response({"ok": False, "error": f"Not enough credits (need {LAUNCH_COST}, you have {(u or {}).get('credits', 0)})"})
+            return aiohttp.web.json_response({"ok": False, "error": f"যথেষ্ট ক্রেডিট নেই (লাগবে {LAUNCH_COST}, আছে {(u or {}).get('credits', 0)})"})
         # test every login first, so a wrong password never costs credits
         try:
             results = await asyncio.wait_for(asyncio.gather(
                 *(br_engine.process_account_uid_pass(b["uid"], b["password"], region_hint="BD") for b in bots),
                 return_exceptions=True), timeout=60)
         except asyncio.TimeoutError:
-            return aiohttp.web.json_response({"ok": False, "error": "Game server is slow right now. No credits were used, try again."})
+            return aiohttp.web.json_response({"ok": False, "error": "গেম সার্ভার এখন ধীর। কোনো ক্রেডিট কাটা হয়নি, আবার চেষ্টা করুন।"})
         bad = []
         for b, r in zip(bots, results):
             if r == "BANNED":
-                bad.append(f"{b['uid']} (banned)")
+                bad.append(f"{b['uid']} (ব্যান)")
             elif not r or isinstance(r, Exception):
-                bad.append(f"{b['uid']} (wrong UID or password)")
+                bad.append(f"{b['uid']} (UID বা পাসওয়ার্ড ভুল)")
         if bad:
-            return aiohttp.web.json_response({"ok": False, "error": "Login failed for: " + ", ".join(bad) + ". No credits were used."})
+            return aiohttp.web.json_response({"ok": False, "error": "লগইন হয়নি: " + ", ".join(bad) + "। কোনো ক্রেডিট কাটা হয়নি।"})
         users = load_users()
         u = users.get(username)
         if not u or u.get("credits", 0) < LAUNCH_COST:
-            return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
+            return aiohttp.web.json_response({"ok": False, "error": "যথেষ্ট ক্রেডিট নেই"})
         u["credits"] -= LAUNCH_COST
         gid = "u" + secrets.token_hex(4)
         u.setdefault("guilds", []).append({"group_id": gid, "count": 4, "at": time.time(), "kind": "own_bots", "clan_id": clan_id})
@@ -4294,7 +4312,7 @@ async def api_user_bots_stop(request):
     gid = str(body.get("group_id", "")).strip()
     team = next((t for t in _user_squads(s["username"]) if str(t.get("group_id")) == gid), None)
     if not team:
-        return aiohttp.web.json_response({"ok": False, "error": "Squad not found"})
+        return aiohttp.web.json_response({"ok": False, "error": "স্কোয়াড পাওয়া যায়নি"})
     for a in team.get("accounts", []):
         uid = str(a.get("uid"))
         t = bot_state.account_workers.pop(uid, None)
